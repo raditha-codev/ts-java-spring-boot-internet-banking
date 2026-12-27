@@ -5,13 +5,14 @@ description: >-
   ts-java-spring-boot-internet-banking core-banking-service module: build/test
   commands, package layout, persistence conventions, and the existing
   transaction symbols to extend. Auto-loaded when working in this repo; pair with
-  the !deliver-banking-feature-sdlc playbook for the general procedure.
+  the `/banking-feature-sdlc:deliver-feature` plugin skill (`@skills:deliver-feature`)
+  for the general procedure.
 ---
 
 # Skill: Deliver a feature in core-banking-service
 
-Repo-specific mechanics the `!deliver-banking-feature-sdlc` playbook deliberately
-omits. This repo is a Java 21 / Spring Boot 3.2.x banking microservices system
+Repo-specific mechanics the `/banking-feature-sdlc:deliver-feature` plugin skill
+deliberately omits. This repo is a Java 21 / Spring Boot 3.2.x banking microservices system
 built with Gradle. Feature work for accounts and transactions lives in the
 **`core-banking-service`** module.
 

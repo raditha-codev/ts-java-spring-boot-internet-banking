@@ -1,0 +1,6 @@
+{
+  "name": "banking-feature-sdlc",
+  "version": "1.0.0",
+  "description": "End-to-end brownfield feature SDLC (SPEC.md -> DESIGN.md -> implement -> verification loop -> PR) and verification guardrails for Spring Boot banking microservices.",
+  "keywords": ["devin", "plugin", "sdlc", "banking", "spring-boot", "verification-loop"]
+}
