@@ -5,6 +5,7 @@ import com.javatodev.finance.exception.GlobalErrorCode;
 import com.javatodev.finance.exception.InsufficientFundsException;
 import com.javatodev.finance.model.TransactionType;
 import com.javatodev.finance.model.dto.BankAccount;
+import com.javatodev.finance.model.dto.TransactionHistoryDto;
 import com.javatodev.finance.model.dto.UtilityAccount;
 import com.javatodev.finance.model.dto.request.FundTransferRequest;
 import com.javatodev.finance.model.dto.request.UtilityPaymentRequest;
@@ -17,7 +18,11 @@ import com.javatodev.finance.repository.TransactionRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -183,6 +188,183 @@ class TransactionServiceTest {
         assertThrows(InsufficientFundsException.class, () -> {
             transactionService.fundTransfer(new FundTransferRequest("A1", "A2", BigDecimal.valueOf(100)));
         });
+    }
+
+    @Test
+    void getTransactionHistory_happyPath_mostRecentFirstAndMapped() {
+        BankAccount account = new BankAccount();
+        account.setNumber("A1");
+        when(accountService.readBankAccount("A1")).thenReturn(account);
+
+        LocalDateTime t1 = LocalDateTime.of(2026, 1, 10, 9, 0);
+        LocalDateTime t2 = LocalDateTime.of(2026, 1, 15, 14, 30);
+        LocalDateTime t3 = LocalDateTime.of(2026, 1, 20, 18, 45);
+
+        TransactionEntity newest = TransactionEntity.builder()
+            .id(3L)
+            .amount(new BigDecimal("-50.00"))
+            .transactionType(TransactionType.UTILITY_PAYMENT)
+            .referenceNumber("UTIL-003")
+            .transactionId("tx-3")
+            .createdAt(t3)
+            .build();
+        TransactionEntity middle = TransactionEntity.builder()
+            .id(2L)
+            .amount(new BigDecimal("120.00"))
+            .transactionType(TransactionType.FUND_TRANSFER)
+            .referenceNumber("A2")
+            .transactionId("tx-2")
+            .createdAt(t2)
+            .build();
+        TransactionEntity oldest = TransactionEntity.builder()
+            .id(1L)
+            .amount(new BigDecimal("-25.00"))
+            .transactionType(TransactionType.FUND_TRANSFER)
+            .referenceNumber("A3")
+            .transactionId("tx-1")
+            .createdAt(t1)
+            .build();
+
+        when(transactionRepository.findByAccountNumberOrderByCreatedAtDescIdDesc("A1"))
+            .thenReturn(List.of(newest, middle, oldest));
+
+        Page<TransactionHistoryDto> result = transactionService.getTransactionHistory(
+            "A1", null, null, null, PageRequest.of(0, 20)
+        );
+
+        assertEquals(3, result.getTotalElements());
+        assertEquals(List.of(3L, 2L, 1L), result.getContent().stream().map(TransactionHistoryDto::getId).toList());
+
+        TransactionHistoryDto first = result.getContent().get(0);
+        assertEquals(new BigDecimal("-50.00"), first.getAmount());
+        assertEquals(TransactionType.UTILITY_PAYMENT, first.getType());
+        assertEquals("UTIL-003", first.getReferenceNumber());
+        assertEquals(t3, first.getTimestamp());
+    }
+
+    @Test
+    void getTransactionHistory_emptyResult() {
+        BankAccount account = new BankAccount();
+        account.setNumber("A1");
+        when(accountService.readBankAccount("A1")).thenReturn(account);
+        when(transactionRepository.findByAccountNumberOrderByCreatedAtDescIdDesc("A1"))
+            .thenReturn(List.of());
+
+        Page<TransactionHistoryDto> result = transactionService.getTransactionHistory(
+            "A1", null, null, null, PageRequest.of(0, 20)
+        );
+
+        assertTrue(result.isEmpty());
+        assertEquals(0, result.getTotalElements());
+    }
+
+    @Test
+    void getTransactionHistory_includesBoundaryTransactions() {
+        BankAccount account = new BankAccount();
+        account.setNumber("A1");
+        when(accountService.readBankAccount("A1")).thenReturn(account);
+
+        LocalDateTime from = LocalDateTime.of(2026, 2, 1, 0, 0, 0);
+        LocalDateTime to = LocalDateTime.of(2026, 2, 28, 23, 59, 59);
+
+        TransactionEntity afterEnd = TransactionEntity.builder()
+            .id(5L).amount(BigDecimal.TEN).transactionType(TransactionType.FUND_TRANSFER)
+            .referenceNumber("R5").createdAt(to.plusSeconds(1)).build();
+        TransactionEntity onEnd = TransactionEntity.builder()
+            .id(4L).amount(BigDecimal.TEN).transactionType(TransactionType.FUND_TRANSFER)
+            .referenceNumber("R4").createdAt(to).build();
+        TransactionEntity inRange = TransactionEntity.builder()
+            .id(3L).amount(BigDecimal.TEN).transactionType(TransactionType.FUND_TRANSFER)
+            .referenceNumber("R3").createdAt(LocalDateTime.of(2026, 2, 14, 12, 0)).build();
+        TransactionEntity onStart = TransactionEntity.builder()
+            .id(2L).amount(BigDecimal.TEN).transactionType(TransactionType.FUND_TRANSFER)
+            .referenceNumber("R2").createdAt(from).build();
+        TransactionEntity beforeStart = TransactionEntity.builder()
+            .id(1L).amount(BigDecimal.TEN).transactionType(TransactionType.FUND_TRANSFER)
+            .referenceNumber("R1").createdAt(from.minusSeconds(1)).build();
+
+        when(transactionRepository.findByAccountNumberOrderByCreatedAtDescIdDesc("A1"))
+            .thenReturn(List.of(afterEnd, onEnd, inRange, onStart, beforeStart));
+
+        Page<TransactionHistoryDto> result = transactionService.getTransactionHistory(
+            "A1", from, to, null, PageRequest.of(0, 20)
+        );
+
+        assertEquals(3, result.getContent().size());
+        assertEquals(List.of(4L, 3L, 2L), result.getContent().stream().map(TransactionHistoryDto::getId).toList());
+    }
+
+    @Test
+    void getTransactionHistory_filtersByType() {
+        BankAccount account = new BankAccount();
+        account.setNumber("A1");
+        when(accountService.readBankAccount("A1")).thenReturn(account);
+
+        LocalDateTime now = LocalDateTime.of(2026, 3, 1, 10, 0);
+        TransactionEntity utilTx = TransactionEntity.builder()
+            .id(2L).amount(new BigDecimal("-40.00")).transactionType(TransactionType.UTILITY_PAYMENT)
+            .referenceNumber("UTIL-1").createdAt(now).build();
+        TransactionEntity transferTx = TransactionEntity.builder()
+            .id(1L).amount(new BigDecimal("-100.00")).transactionType(TransactionType.FUND_TRANSFER)
+            .referenceNumber("A2").createdAt(now.minusHours(1)).build();
+
+        when(transactionRepository.findByAccountNumberOrderByCreatedAtDescIdDesc("A1"))
+            .thenReturn(List.of(utilTx, transferTx));
+
+        Page<TransactionHistoryDto> result = transactionService.getTransactionHistory(
+            "A1", null, null, TransactionType.UTILITY_PAYMENT, PageRequest.of(0, 20)
+        );
+
+        assertEquals(1, result.getTotalElements());
+        assertEquals(2L, result.getContent().get(0).getId());
+        assertEquals(TransactionType.UTILITY_PAYMENT, result.getContent().get(0).getType());
+    }
+
+    @Test
+    void getTransactionHistory_paginatesResultsAndHandlesOutOfRangePage() {
+        BankAccount account = new BankAccount();
+        account.setNumber("A1");
+        when(accountService.readBankAccount("A1")).thenReturn(account);
+
+        LocalDateTime base = LocalDateTime.of(2026, 3, 10, 12, 0);
+        List<TransactionEntity> txs = List.of(
+            TransactionEntity.builder().id(3L).amount(BigDecimal.ONE).transactionType(TransactionType.FUND_TRANSFER)
+                .referenceNumber("R3").createdAt(base).build(),
+            TransactionEntity.builder().id(2L).amount(BigDecimal.ONE).transactionType(TransactionType.FUND_TRANSFER)
+                .referenceNumber("R2").createdAt(base.minusHours(1)).build(),
+            TransactionEntity.builder().id(1L).amount(BigDecimal.ONE).transactionType(TransactionType.FUND_TRANSFER)
+                .referenceNumber("R1").createdAt(base.minusHours(2)).build()
+        );
+        when(transactionRepository.findByAccountNumberOrderByCreatedAtDescIdDesc("A1")).thenReturn(txs);
+
+        Page<TransactionHistoryDto> page0 = transactionService.getTransactionHistory(
+            "A1", null, null, null, PageRequest.of(0, 2)
+        );
+        assertEquals(3, page0.getTotalElements());
+        assertEquals(2, page0.getTotalPages());
+        assertEquals(List.of(3L, 2L), page0.getContent().stream().map(TransactionHistoryDto::getId).toList());
+
+        Page<TransactionHistoryDto> page1 = transactionService.getTransactionHistory(
+            "A1", null, null, null, PageRequest.of(1, 2)
+        );
+        assertEquals(List.of(1L), page1.getContent().stream().map(TransactionHistoryDto::getId).toList());
+
+        Page<TransactionHistoryDto> outOfRange = transactionService.getTransactionHistory(
+            "A1", null, null, null, PageRequest.of(5, 2)
+        );
+        assertTrue(outOfRange.getContent().isEmpty());
+        assertEquals(3, outOfRange.getTotalElements());
+    }
+
+    @Test
+    void getTransactionHistory_unknownAccount_throwsEntityNotFound() {
+        when(accountService.readBankAccount("UNKNOWN")).thenThrow(new EntityNotFoundException());
+
+        assertThrows(
+            EntityNotFoundException.class,
+            () -> transactionService.getTransactionHistory("UNKNOWN", null, null, null, PageRequest.of(0, 20))
+        );
+        verify(transactionRepository, never()).findByAccountNumberOrderByCreatedAtDescIdDesc(anyString());
     }
 }
 

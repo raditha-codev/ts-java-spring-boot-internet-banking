@@ -5,6 +5,7 @@ import com.javatodev.finance.exception.GlobalErrorCode;
 import com.javatodev.finance.exception.InsufficientFundsException;
 import com.javatodev.finance.model.TransactionType;
 import com.javatodev.finance.model.dto.BankAccount;
+import com.javatodev.finance.model.dto.TransactionHistoryDto;
 import com.javatodev.finance.model.dto.UtilityAccount;
 import com.javatodev.finance.model.dto.request.FundTransferRequest;
 import com.javatodev.finance.model.dto.request.UtilityPaymentRequest;
@@ -15,9 +16,14 @@ import com.javatodev.finance.model.entity.TransactionEntity;
 import com.javatodev.finance.repository.BankAccountRepository;
 import com.javatodev.finance.repository.TransactionRepository;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
 import java.util.UUID;
 
 import jakarta.transaction.Transactional;
@@ -107,6 +113,46 @@ public class TransactionService {
 
         return transactionId;
 
+    }
+
+    public Page<TransactionHistoryDto> getTransactionHistory(
+            String accountNumber,
+            LocalDateTime from,
+            LocalDateTime to,
+            TransactionType type,
+            Pageable pageable) {
+
+        accountService.readBankAccount(accountNumber);
+
+        List<TransactionHistoryDto> filtered = transactionRepository
+            .findByAccountNumberOrderByCreatedAtDescIdDesc(accountNumber)
+            .stream()
+            .filter(tx -> type == null || tx.getTransactionType() == type)
+            .filter(tx -> from == null || (tx.getCreatedAt() != null && !tx.getCreatedAt().isBefore(from)))
+            .filter(tx -> to == null || (tx.getCreatedAt() != null && !tx.getCreatedAt().isAfter(to)))
+            .map(this::toHistoryDto)
+            .toList();
+
+        if (pageable == null || pageable.isUnpaged()) {
+            return new PageImpl<>(filtered);
+        }
+
+        long offset = pageable.getOffset();
+        List<TransactionHistoryDto> pageContent = offset >= filtered.size()
+            ? List.of()
+            : filtered.subList((int) offset, (int) Math.min(offset + pageable.getPageSize(), filtered.size()));
+
+        return new PageImpl<>(pageContent, pageable, filtered.size());
+    }
+
+    private TransactionHistoryDto toHistoryDto(TransactionEntity entity) {
+        return TransactionHistoryDto.builder()
+            .id(entity.getId())
+            .amount(entity.getAmount())
+            .type(entity.getTransactionType())
+            .referenceNumber(entity.getReferenceNumber())
+            .timestamp(entity.getCreatedAt())
+            .build();
     }
 
 }
