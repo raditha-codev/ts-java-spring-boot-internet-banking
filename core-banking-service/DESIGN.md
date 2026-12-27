@@ -9,7 +9,7 @@ All changes are confined to `core-banking-service` and follow existing repositor
 - **DDL**:
   ```sql
   ALTER TABLE `banking_core_transaction`
-      ADD COLUMN `created_at` timestamp DEFAULT CURRENT_TIMESTAMP;
+      ADD COLUMN `created_at` timestamp(6) DEFAULT CURRENT_TIMESTAMP(6);
   ```
 - Compatible with both MySQL (production) and H2 in `MODE=MySQL` (local profile and persistence tests).
 
