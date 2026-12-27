@@ -47,6 +47,10 @@ class LocalProfileIntegrationTest {
         assertThat(userResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(userResponse.getBody()).contains("100015003000");
 
+        ResponseEntity<String> utilityResponse = restTemplate.getForEntity("/api/v1/account/util-account/vodafone", String.class);
+        assertThat(utilityResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(utilityResponse.getBody()).contains("VODAFONE");
+
         long beforeCount = transactionRepository.count();
         FundTransferRequest transferRequest = new FundTransferRequest(
             "100015003000", "100015003001", new BigDecimal("25.00")
