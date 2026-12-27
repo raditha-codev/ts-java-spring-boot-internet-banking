@@ -1,0 +1,5 @@
+{
+  "requiredPlugins": [
+    "./plugins/banking-feature-sdlc"
+  ]
+}
