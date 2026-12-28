@@ -10,6 +10,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 public interface TransactionRepository extends JpaRepository<TransactionEntity, Long> {
 
@@ -27,5 +28,9 @@ public interface TransactionRepository extends JpaRepository<TransactionEntity, 
         @Param("to") LocalDateTime to,
         @Param("type") TransactionType type,
         Pageable pageable
+    );
+
+    List<TransactionEntity> findByAccountNumberAndCreatedAtBetweenOrderByCreatedAtDesc(
+        String accountNumber, LocalDateTime from, LocalDateTime to
     );
 }

@@ -34,7 +34,7 @@ public class TransactionEntity {
 
     private String transactionId;
 
-    @Column(name = "created_at", nullable = false)
+    @Column(name = "created_at")
     private LocalDateTime createdAt;
 
     @ManyToOne(fetch = FetchType.LAZY)
@@ -42,10 +42,9 @@ public class TransactionEntity {
     private BankAccountEntity account;
 
     @PrePersist
-    void prePersist() {
-        if (this.createdAt == null) {
-            this.createdAt = LocalDateTime.now();
+    void onCreate() {
+        if (createdAt == null) {
+            createdAt = LocalDateTime.now();
         }
     }
-
 }
