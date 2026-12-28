@@ -8,6 +8,7 @@ import com.javatodev.finance.model.dto.BankAccount;
 import com.javatodev.finance.model.dto.UtilityAccount;
 import com.javatodev.finance.model.dto.request.FundTransferRequest;
 import com.javatodev.finance.model.dto.request.UtilityPaymentRequest;
+import com.javatodev.finance.model.dto.response.AccountBalanceAsOfResponse;
 import com.javatodev.finance.model.dto.response.FundTransferResponse;
 import com.javatodev.finance.model.dto.response.UtilityPaymentResponse;
 import com.javatodev.finance.model.entity.BankAccountEntity;
@@ -18,6 +19,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.Collections;
+import java.util.List;
 import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -183,6 +187,97 @@ class TransactionServiceTest {
         assertThrows(InsufficientFundsException.class, () -> {
             transactionService.fundTransfer(new FundTransferRequest("A1", "A2", BigDecimal.valueOf(100)));
         });
+    }
+
+    @Test
+    void getBalanceAsOf_reversesMixedTransactionsAfterAsOf() {
+        LocalDateTime asOf = LocalDateTime.of(2026, 1, 15, 12, 0, 0);
+        BankAccountEntity account = new BankAccountEntity();
+        account.setNumber("100015003000");
+        account.setActualBalance(new BigDecimal("100250.00"));
+
+        TransactionEntity laterDebit = TransactionEntity.builder()
+            .id(3L)
+            .amount(new BigDecimal("-50.00"))
+            .transactionType(TransactionType.UTILITY_PAYMENT)
+            .createdAt(LocalDateTime.of(2026, 1, 20, 15, 0, 0))
+            .account(account)
+            .build();
+        TransactionEntity laterCredit = TransactionEntity.builder()
+            .id(2L)
+            .amount(new BigDecimal("500.00"))
+            .transactionType(TransactionType.FUND_TRANSFER)
+            .createdAt(LocalDateTime.of(2026, 1, 16, 9, 30, 0))
+            .account(account)
+            .build();
+
+        when(bankAccountRepository.findByNumber("100015003000")).thenReturn(Optional.of(account));
+        when(transactionRepository.findByAccountNumberAndCreatedAtAfterOrderByCreatedAtDescIdDesc("100015003000", asOf))
+            .thenReturn(List.of(laterDebit, laterCredit));
+
+        AccountBalanceAsOfResponse response = transactionService.getBalanceAsOf("100015003000", asOf);
+
+        assertEquals("100015003000", response.getAccountNumber());
+        assertEquals(asOf, response.getAsOf());
+        assertEquals(0, new BigDecimal("99800.00").compareTo(response.getBalanceAsOf()));
+        assertEquals(0, new BigDecimal("100250.00").compareTo(response.getCurrentBalance()));
+        assertEquals(2, response.getReversedTransactionCount());
+    }
+
+    @Test
+    void getBalanceAsOf_noTransactionsAfterAsOf_returnsCurrentBalance() {
+        LocalDateTime asOf = LocalDateTime.of(2026, 1, 25, 0, 0, 0);
+        BankAccountEntity account = new BankAccountEntity();
+        account.setNumber("100015003000");
+        account.setActualBalance(new BigDecimal("100250.00"));
+
+        when(bankAccountRepository.findByNumber("100015003000")).thenReturn(Optional.of(account));
+        when(transactionRepository.findByAccountNumberAndCreatedAtAfterOrderByCreatedAtDescIdDesc("100015003000", asOf))
+            .thenReturn(Collections.emptyList());
+
+        AccountBalanceAsOfResponse response = transactionService.getBalanceAsOf("100015003000", asOf);
+
+        assertEquals(0, new BigDecimal("100250.00").compareTo(response.getBalanceAsOf()));
+        assertEquals(0, new BigDecimal("100250.00").compareTo(response.getCurrentBalance()));
+        assertEquals(0, response.getReversedTransactionCount());
+    }
+
+    @Test
+    void getBalanceAsOf_beforeAllHistory_recoversOpeningBalance() {
+        LocalDateTime asOf = LocalDateTime.of(2026, 1, 1, 0, 0, 0);
+        BankAccountEntity account = new BankAccountEntity();
+        account.setNumber("100015003000");
+        account.setActualBalance(new BigDecimal("100250.00"));
+
+        List<TransactionEntity> allTransactions = List.of(
+            TransactionEntity.builder().id(3L).amount(new BigDecimal("-50.00")).createdAt(LocalDateTime.of(2026, 1, 20, 15, 0)).account(account).build(),
+            TransactionEntity.builder().id(2L).amount(new BigDecimal("500.00")).createdAt(LocalDateTime.of(2026, 1, 15, 12, 0)).account(account).build(),
+            TransactionEntity.builder().id(1L).amount(new BigDecimal("-200.00")).createdAt(LocalDateTime.of(2026, 1, 10, 10, 0)).account(account).build()
+        );
+
+        when(bankAccountRepository.findByNumber("100015003000")).thenReturn(Optional.of(account));
+        when(transactionRepository.findByAccountNumberAndCreatedAtAfterOrderByCreatedAtDescIdDesc("100015003000", asOf))
+            .thenReturn(allTransactions);
+
+        AccountBalanceAsOfResponse response = transactionService.getBalanceAsOf("100015003000", asOf);
+
+        assertEquals(0, new BigDecimal("100000.00").compareTo(response.getBalanceAsOf()));
+        assertEquals(3, response.getReversedTransactionCount());
+    }
+
+    @Test
+    void getBalanceAsOf_unknownAccount_throwsEntityNotFoundException() {
+        LocalDateTime asOf = LocalDateTime.of(2026, 1, 15, 12, 0, 0);
+        when(bankAccountRepository.findByNumber("UNKNOWN")).thenReturn(Optional.empty());
+
+        assertThrows(EntityNotFoundException.class, () -> transactionService.getBalanceAsOf("UNKNOWN", asOf));
+        verifyNoInteractions(transactionRepository);
+    }
+
+    @Test
+    void getBalanceAsOf_nullAsOf_throwsIllegalArgumentException() {
+        assertThrows(IllegalArgumentException.class, () -> transactionService.getBalanceAsOf("100015003000", null));
+        verifyNoInteractions(bankAccountRepository, transactionRepository);
     }
 }
 
