@@ -1,8 +1,31 @@
 package com.javatodev.finance.repository;
 
+import com.javatodev.finance.model.TransactionType;
 import com.javatodev.finance.model.entity.TransactionEntity;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.time.LocalDateTime;
 
 public interface TransactionRepository extends JpaRepository<TransactionEntity, Long> {
+
+    @Query("""
+        SELECT t FROM TransactionEntity t
+        WHERE t.account.number = :accountNumber
+          AND (:from IS NULL OR t.createdAt >= :from)
+          AND (:to IS NULL OR t.createdAt <= :to)
+          AND (:type IS NULL OR t.transactionType = :type)
+        ORDER BY t.createdAt DESC, t.id DESC
+        """)
+    Page<TransactionEntity> findTransactionHistory(
+        @Param("accountNumber") String accountNumber,
+        @Param("from") LocalDateTime from,
+        @Param("to") LocalDateTime to,
+        @Param("type") TransactionType type,
+        Pageable pageable
+    );
 }
