@@ -1,5 +1,7 @@
 package com.javatodev.finance.controller;
 
+import com.javatodev.finance.exception.GlobalErrorCode;
+import com.javatodev.finance.exception.SimpleBankingGlobalException;
 import com.javatodev.finance.model.dto.response.AccountBalanceAsOfResponse;
 import com.javatodev.finance.service.AccountService;
 import com.javatodev.finance.service.TransactionService;
@@ -63,7 +65,14 @@ public class AccountController {
         try {
             return OffsetDateTime.parse(asOf).withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime();
         } catch (DateTimeParseException ignored) {
-            return LocalDateTime.parse(asOf);
+            try {
+                return LocalDateTime.parse(asOf);
+            } catch (DateTimeParseException ex) {
+                throw new SimpleBankingGlobalException(
+                    GlobalErrorCode.INVALID_REQUEST,
+                    "Invalid ISO-8601 timestamp for asOf parameter"
+                );
+            }
         }
     }
 

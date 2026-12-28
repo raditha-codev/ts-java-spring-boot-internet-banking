@@ -225,6 +225,20 @@ class BalanceAsOfPersistenceTest {
     }
 
     @Test
+    void balanceAsOf_malformedTimestamp_returnsJsonErrorWithoutReflectingInput() {
+        ResponseEntity<String> response = restTemplate.getForEntity(
+            "/api/v1/account/{accountNumber}/balance?asOf={asOf}",
+            String.class,
+            ACCOUNT_A,
+            "<script>alert(1)</script>"
+        );
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(response.getBody()).contains("BANKING-CORE-SERVICE-1002");
+        assertThat(response.getBody()).doesNotContain("<script>");
+    }
+
+    @Test
     void repositoryQuery_ordersMostRecentFirstWithIdTieBreakerAndIsolatesAccounts() {
         List<TransactionEntity> afterT1ForA =
             transactionRepository.findByAccountNumberAndCreatedAtAfterOrderByCreatedAtDescIdDesc(ACCOUNT_A, T1);
