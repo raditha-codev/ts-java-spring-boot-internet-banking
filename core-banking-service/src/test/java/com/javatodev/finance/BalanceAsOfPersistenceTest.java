@@ -234,7 +234,7 @@ class BalanceAsOfPersistenceTest {
         );
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
-        assertThat(response.getBody()).contains("BANKING-CORE-SERVICE-1003");
+        assertThat(response.getBody()).contains("BANKING-CORE-SERVICE-1004");
         assertThat(response.getBody()).doesNotContain("<script>");
     }
 

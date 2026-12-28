@@ -48,5 +48,4 @@ public class TransactionEntity {
             this.createdAt = LocalDateTime.now(ZoneOffset.UTC);
         }
     }
-
 }
