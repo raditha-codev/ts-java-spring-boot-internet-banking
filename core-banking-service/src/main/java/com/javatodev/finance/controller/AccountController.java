@@ -1,14 +1,21 @@
 package com.javatodev.finance.controller;
 
+import com.javatodev.finance.model.dto.response.StatementSummaryResponse;
 import com.javatodev.finance.service.AccountService;
+import com.javatodev.finance.service.TransactionService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.time.LocalDateTime;
+import java.time.YearMonth;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -21,6 +28,7 @@ import lombok.extern.slf4j.Slf4j;
 public class AccountController {
 
     private final AccountService accountService;
+    private final TransactionService transactionService;
 
     @Operation(summary = "Get Bank Account by Account Number", description = "Retrieve bank account details by account number")
     @GetMapping("/bank-account/{account_number}")
@@ -34,6 +42,21 @@ public class AccountController {
     public ResponseEntity getUtilityAccount(@PathVariable("account_name") String providerName) {
         log.info("Reading utitlity account by ID {}", providerName);
         return ResponseEntity.ok(accountService.readUtilityAccount(providerName));
+    }
+
+    @Operation(
+        summary = "Get Monthly Statement Summary",
+        description = "Retrieve transaction totals and counts grouped by transaction type for an account over a calendar month or inclusive date-time period"
+    )
+    @GetMapping("/{accountNumber}/statement/summary")
+    public ResponseEntity<StatementSummaryResponse> getStatementSummary(
+        @PathVariable("accountNumber") String accountNumber,
+        @RequestParam(value = "month", required = false) @DateTimeFormat(pattern = "yyyy-MM") YearMonth month,
+        @RequestParam(value = "from", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
+        @RequestParam(value = "to", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to
+    ) {
+        log.info("Reading statement summary for account {} (month={}, from={}, to={})", accountNumber, month, from, to);
+        return ResponseEntity.ok(transactionService.getStatementSummary(accountNumber, month, from, to));
     }
 
 }
