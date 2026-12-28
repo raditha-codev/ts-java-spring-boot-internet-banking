@@ -20,6 +20,7 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -72,7 +73,7 @@ public class TransactionService {
             .transactionId(transactionId)
             .referenceNumber(utilityPaymentRequest.getReferenceNumber())
             .amount(utilityPaymentRequest.getAmount().negate())
-            .createdAt(LocalDateTime.now()).build());
+            .createdAt(LocalDateTime.now(ZoneOffset.UTC)).build());
 
         return UtilityPaymentResponse.builder().message("Utility payment successfully completed")
             .transactionId(transactionId).build();
@@ -88,7 +89,7 @@ public class TransactionService {
     public String internalFundTransfer(BankAccount fromBankAccount, BankAccount toBankAccount, BigDecimal amount) {
 
         String transactionId = UUID.randomUUID().toString();
-        LocalDateTime transactionTime = LocalDateTime.now();
+        LocalDateTime transactionTime = LocalDateTime.now(ZoneOffset.UTC);
 
         BankAccountEntity fromBankAccountEntity = bankAccountRepository.findByNumber(fromBankAccount.getNumber()).orElseThrow(EntityNotFoundException::new);
         BankAccountEntity toBankAccountEntity = bankAccountRepository.findByNumber(toBankAccount.getNumber()).orElseThrow(EntityNotFoundException::new);

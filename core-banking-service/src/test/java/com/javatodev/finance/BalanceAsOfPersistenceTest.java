@@ -198,6 +198,33 @@ class BalanceAsOfPersistenceTest {
     }
 
     @Test
+    void balanceAsOf_offsetTimestamps_normalizedToUtcEquivalently() {
+        // T2 is 2026-01-15T12:00:00 UTC; 2026-01-15T17:30:00+05:30 and 2026-01-15T12:00:00Z represent the same instant
+        ResponseEntity<AccountBalanceAsOfResponse> utcResponse = restTemplate.getForEntity(
+            "/api/v1/account/{accountNumber}/balance?asOf={asOf}",
+            AccountBalanceAsOfResponse.class,
+            ACCOUNT_A,
+            "2026-01-15T12:00:00Z"
+        );
+        ResponseEntity<AccountBalanceAsOfResponse> offsetResponse = restTemplate.getForEntity(
+            "/api/v1/account/{accountNumber}/balance?asOf={asOf}",
+            AccountBalanceAsOfResponse.class,
+            ACCOUNT_A,
+            "2026-01-15T17:30:00+05:30"
+        );
+
+        assertThat(utcResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(offsetResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(utcResponse.getBody()).isNotNull();
+        assertThat(offsetResponse.getBody()).isNotNull();
+        assertThat(utcResponse.getBody().getAsOf()).isEqualTo(T2);
+        assertThat(offsetResponse.getBody().getAsOf()).isEqualTo(T2);
+        assertThat(utcResponse.getBody().getBalanceAsOf()).isEqualByComparingTo("12300.00");
+        assertThat(offsetResponse.getBody().getBalanceAsOf()).isEqualByComparingTo("12300.00");
+        assertThat(offsetResponse.getBody().getReversedTransactionCount()).isEqualTo(2);
+    }
+
+    @Test
     void repositoryQuery_ordersMostRecentFirstWithIdTieBreakerAndIsolatesAccounts() {
         List<TransactionEntity> afterT1ForA =
             transactionRepository.findByAccountNumberAndCreatedAtAfterOrderByCreatedAtDescIdDesc(ACCOUNT_A, T1);

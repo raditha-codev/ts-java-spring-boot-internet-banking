@@ -6,7 +6,6 @@ import com.javatodev.finance.service.TransactionService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -15,6 +14,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeParseException;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -45,15 +47,24 @@ public class AccountController {
 
     @Operation(
         summary = "Get Account Balance As Of Timestamp",
-        description = "Calculate an account's historical balance as of a given ISO-8601 timestamp (inclusive)"
+        description = "Calculate an account's historical balance as of a given ISO-8601 timestamp (inclusive, normalized to UTC)"
     )
     @GetMapping("/{account_number}/balance")
     public ResponseEntity<AccountBalanceAsOfResponse> getBalanceAsOf(
         @PathVariable("account_number") String accountNumber,
-        @RequestParam("asOf") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime asOf
+        @RequestParam("asOf") String asOf
     ) {
-        log.info("Reading balance for account {} as of {}", accountNumber, asOf);
-        return ResponseEntity.ok(transactionService.getBalanceAsOf(accountNumber, asOf));
+        LocalDateTime asOfUtc = parseAsOfUtc(asOf);
+        log.info("Reading balance for account {} as of {} (UTC)", accountNumber, asOfUtc);
+        return ResponseEntity.ok(transactionService.getBalanceAsOf(accountNumber, asOfUtc));
+    }
+
+    private LocalDateTime parseAsOfUtc(String asOf) {
+        try {
+            return OffsetDateTime.parse(asOf).withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime();
+        } catch (DateTimeParseException ignored) {
+            return LocalDateTime.parse(asOf);
+        }
     }
 
 }
