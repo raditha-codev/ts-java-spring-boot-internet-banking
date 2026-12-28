@@ -28,7 +28,7 @@ Inspecting `TransactionEntity` revealed two pre-existing JPA read divergences th
 
 1. **Missing no-arg constructor:** `TransactionEntity` had `@Builder` without `@NoArgsConstructor` / `@AllArgsConstructor`, which prevents Hibernate from hydrating entities on JPA reads. Adding `@NoArgsConstructor` and `@AllArgsConstructor` resolves this while preserving `@Builder`.
 2. **Incorrect relationship cardinality:** `account` was mapped with `@OneToOne(cascade = CascadeType.ALL)`. Multiple transactions belong to a single `BankAccountEntity` (`banking_core_transaction.account_id` is a non-unique FK), and `CascadeType.ALL` on a child-to-parent link is unsafe. Changing this to `@ManyToOne(fetch = FetchType.LAZY)` with `@JoinColumn(name = "account_id", referencedColumnName = "id")` matches `BankAccountEntity.user` and the database schema.
-3. **Timestamp field:** Add `@Column(name = "created_at", nullable = false) private LocalDateTime createdAt;` with a `@PrePersist` fallback (`LocalDateTime.now()` when unset). Existing write paths in `TransactionService` (`utilPayment` and `internalFundTransfer`) also populate `.createdAt(LocalDateTime.now())` explicitly when constructing `TransactionEntity`.
+3. **Timestamp field:** Add `@Column(name = "created_at", nullable = false) private Instant createdAt;` with a `@PrePersist` fallback (`Instant.now()` when unset). Existing write paths in `TransactionService` (`utilPayment` and `internalFundTransfer`) also populate `.createdAt(Instant.now())` explicitly when constructing `TransactionEntity`, avoiding local-timezone DST gap shifts.
 
 ## 4. DTO (`AccountBalanceAsOfResponse`)
 

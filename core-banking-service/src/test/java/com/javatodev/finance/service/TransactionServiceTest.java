@@ -19,7 +19,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
@@ -191,7 +191,7 @@ class TransactionServiceTest {
 
     @Test
     void getBalanceAsOf_reversesMixedTransactionsAfterAsOf() {
-        LocalDateTime asOf = LocalDateTime.of(2026, 1, 15, 12, 0, 0);
+        Instant asOf = Instant.parse("2026-01-15T12:00:00Z");
         BankAccountEntity account = new BankAccountEntity();
         account.setNumber("100015003000");
         account.setActualBalance(new BigDecimal("100250.00"));
@@ -200,14 +200,14 @@ class TransactionServiceTest {
             .id(3L)
             .amount(new BigDecimal("-50.00"))
             .transactionType(TransactionType.UTILITY_PAYMENT)
-            .createdAt(LocalDateTime.of(2026, 1, 20, 15, 0, 0))
+            .createdAt(Instant.parse("2026-01-20T15:00:00Z"))
             .account(account)
             .build();
         TransactionEntity laterCredit = TransactionEntity.builder()
             .id(2L)
             .amount(new BigDecimal("500.00"))
             .transactionType(TransactionType.FUND_TRANSFER)
-            .createdAt(LocalDateTime.of(2026, 1, 16, 9, 30, 0))
+            .createdAt(Instant.parse("2026-01-16T09:30:00Z"))
             .account(account)
             .build();
 
@@ -226,7 +226,7 @@ class TransactionServiceTest {
 
     @Test
     void getBalanceAsOf_noTransactionsAfterAsOf_returnsCurrentBalance() {
-        LocalDateTime asOf = LocalDateTime.of(2026, 1, 25, 0, 0, 0);
+        Instant asOf = Instant.parse("2026-01-25T00:00:00Z");
         BankAccountEntity account = new BankAccountEntity();
         account.setNumber("100015003000");
         account.setActualBalance(new BigDecimal("100250.00"));
@@ -244,15 +244,15 @@ class TransactionServiceTest {
 
     @Test
     void getBalanceAsOf_beforeAllHistory_recoversOpeningBalance() {
-        LocalDateTime asOf = LocalDateTime.of(2026, 1, 1, 0, 0, 0);
+        Instant asOf = Instant.parse("2026-01-01T00:00:00Z");
         BankAccountEntity account = new BankAccountEntity();
         account.setNumber("100015003000");
         account.setActualBalance(new BigDecimal("100250.00"));
 
         List<TransactionEntity> allTransactions = List.of(
-            TransactionEntity.builder().id(3L).amount(new BigDecimal("-50.00")).createdAt(LocalDateTime.of(2026, 1, 20, 15, 0)).account(account).build(),
-            TransactionEntity.builder().id(2L).amount(new BigDecimal("500.00")).createdAt(LocalDateTime.of(2026, 1, 15, 12, 0)).account(account).build(),
-            TransactionEntity.builder().id(1L).amount(new BigDecimal("-200.00")).createdAt(LocalDateTime.of(2026, 1, 10, 10, 0)).account(account).build()
+            TransactionEntity.builder().id(3L).amount(new BigDecimal("-50.00")).createdAt(Instant.parse("2026-01-20T15:00:00Z")).account(account).build(),
+            TransactionEntity.builder().id(2L).amount(new BigDecimal("500.00")).createdAt(Instant.parse("2026-01-15T12:00:00Z")).account(account).build(),
+            TransactionEntity.builder().id(1L).amount(new BigDecimal("-200.00")).createdAt(Instant.parse("2026-01-10T10:00:00Z")).account(account).build()
         );
 
         when(bankAccountRepository.findByNumber("100015003000")).thenReturn(Optional.of(account));
@@ -267,7 +267,7 @@ class TransactionServiceTest {
 
     @Test
     void getBalanceAsOf_unknownAccount_throwsEntityNotFoundException() {
-        LocalDateTime asOf = LocalDateTime.of(2026, 1, 15, 12, 0, 0);
+        Instant asOf = Instant.parse("2026-01-15T12:00:00Z");
         when(bankAccountRepository.findByNumber("UNKNOWN")).thenReturn(Optional.empty());
 
         assertThrows(EntityNotFoundException.class, () -> transactionService.getBalanceAsOf("UNKNOWN", asOf));

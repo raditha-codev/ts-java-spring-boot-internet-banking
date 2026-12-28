@@ -1,7 +1,7 @@
 package com.javatodev.finance.model.dto.response;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Instant;
 
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -17,7 +17,7 @@ import lombok.Setter;
 public class AccountBalanceAsOfResponse {
 
     private String accountNumber;
-    private LocalDateTime asOf;
+    private Instant asOf;
     private BigDecimal balanceAsOf;
     private BigDecimal currentBalance;
     private int reversedTransactionCount;

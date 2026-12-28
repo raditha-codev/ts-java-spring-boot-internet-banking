@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -56,17 +57,17 @@ public class AccountController {
         @PathVariable("account_number") String accountNumber,
         @RequestParam("asOf") String asOf
     ) {
-        LocalDateTime asOfUtc = parseAsOfUtc(asOf);
+        Instant asOfUtc = parseAsOfUtc(asOf);
         log.info("Reading balance for account {} as of {} (UTC)", accountNumber, asOfUtc);
         return ResponseEntity.ok(transactionService.getBalanceAsOf(accountNumber, asOfUtc));
     }
 
-    private LocalDateTime parseAsOfUtc(String asOf) {
+    private Instant parseAsOfUtc(String asOf) {
         try {
-            return OffsetDateTime.parse(asOf).withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime();
+            return OffsetDateTime.parse(asOf).toInstant();
         } catch (DateTimeParseException ignored) {
             try {
-                return LocalDateTime.parse(asOf);
+                return LocalDateTime.parse(asOf).toInstant(ZoneOffset.UTC);
             } catch (DateTimeParseException ex) {
                 throw new SimpleBankingGlobalException(
                     GlobalErrorCode.INVALID_REQUEST,

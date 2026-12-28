@@ -20,8 +20,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
+import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -74,7 +73,7 @@ public class TransactionService {
             .transactionId(transactionId)
             .referenceNumber(utilityPaymentRequest.getReferenceNumber())
             .amount(utilityPaymentRequest.getAmount().negate())
-            .createdAt(LocalDateTime.now(ZoneOffset.UTC)).build());
+            .createdAt(Instant.now()).build());
 
         return UtilityPaymentResponse.builder().message("Utility payment successfully completed")
             .transactionId(transactionId).build();
@@ -90,7 +89,7 @@ public class TransactionService {
     public String internalFundTransfer(BankAccount fromBankAccount, BankAccount toBankAccount, BigDecimal amount) {
 
         String transactionId = UUID.randomUUID().toString();
-        LocalDateTime transactionTime = LocalDateTime.now(ZoneOffset.UTC);
+        Instant transactionTime = Instant.now();
 
         BankAccountEntity fromBankAccountEntity = bankAccountRepository.findByNumber(fromBankAccount.getNumber()).orElseThrow(EntityNotFoundException::new);
         BankAccountEntity toBankAccountEntity = bankAccountRepository.findByNumber(toBankAccount.getNumber()).orElseThrow(EntityNotFoundException::new);
@@ -122,7 +121,7 @@ public class TransactionService {
     }
 
     @org.springframework.transaction.annotation.Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public AccountBalanceAsOfResponse getBalanceAsOf(String accountNumber, LocalDateTime asOf) {
+    public AccountBalanceAsOfResponse getBalanceAsOf(String accountNumber, Instant asOf) {
         if (asOf == null) {
             throw new IllegalArgumentException("asOf timestamp must not be null");
         }
