@@ -4,6 +4,7 @@ import com.javatodev.finance.model.TransactionType;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
@@ -42,9 +43,9 @@ public class TransactionEntity {
     private BankAccountEntity account;
 
     @PrePersist
-    void onCreate() {
-        if (createdAt == null) {
-            createdAt = LocalDateTime.now();
+    protected void onCreate() {
+        if (this.createdAt == null) {
+            this.createdAt = LocalDateTime.now(ZoneOffset.UTC);
         }
     }
 }

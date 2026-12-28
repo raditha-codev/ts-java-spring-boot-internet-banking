@@ -13,6 +13,10 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 public interface TransactionRepository extends JpaRepository<TransactionEntity, Long> {
+    List<TransactionEntity> findByAccountNumberAndCreatedAtAfterOrderByCreatedAtDescIdDesc(
+        String accountNumber,
+        LocalDateTime asOf
+    );
 
     @Query("""
         SELECT t FROM TransactionEntity t
@@ -31,6 +35,8 @@ public interface TransactionRepository extends JpaRepository<TransactionEntity, 
     );
 
     List<TransactionEntity> findByAccountNumberAndCreatedAtBetweenOrderByCreatedAtDesc(
-        String accountNumber, LocalDateTime from, LocalDateTime to
+        String accountNumber,
+        LocalDateTime from,
+        LocalDateTime to
     );
 }
