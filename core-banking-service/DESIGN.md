@@ -18,15 +18,15 @@
 
 - **File**: `src/main/resources/db/migration/V1.0.20261228093000__add_transaction_created_at.sql`
 - **Changes**:
-  - `ALTER TABLE banking_core_transaction ADD COLUMN created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6);`
+  - `ALTER TABLE banking_core_transaction ADD COLUMN created_at TIMESTAMP(6) NULL DEFAULT NULL;`
   - `CREATE INDEX idx_banking_core_transaction_account_created_at ON banking_core_transaction (account_id, created_at);`
-- **Rationale**: `TIMESTAMP(6)` preserves microsecond precision in both MySQL 8 and H2 `MODE=MySQL`, avoids nanosecond round-up into the next month on `23:59:59.999999`, and validates cleanly under `spring.jpa.hibernate.ddl-auto=validate` (`application-local.yml`).
+- **Rationale**: `TIMESTAMP(6)` preserves microsecond precision in both MySQL 8 and H2 `MODE=MySQL`, avoids nanosecond round-up into the next month on `23:59:59.999999`, and validates cleanly under `spring.jpa.hibernate.ddl-auto=validate` (`application-local.yml`). Leaving `created_at` nullable with `DEFAULT NULL` ensures pre-migration rows without a recorded timestamp are not misattributed to the upgrade month, while new rows are stamped by `@PrePersist`.
 
 ## Entity Updates (`TransactionEntity`)
 
 1. Add `@NoArgsConstructor` and `@AllArgsConstructor` — previously `TransactionEntity` had only `@Builder`, which suppresses the JPA-required no-arg constructor and causes Hibernate instantiation failures on reads.
 2. Change `account` mapping from `@OneToOne(cascade = CascadeType.ALL)` to `@ManyToOne` (`@JoinColumn(name = "account_id", referencedColumnName = "id")`), matching `BankAccountEntity.user` and the non-unique `account_id` foreign key index on `banking_core_transaction` so an account can hold multiple transactions cleanly.
-3. Add `@Column(name = "created_at", nullable = false) private LocalDateTime createdAt;` with a `@PrePersist` hook that defaults `createdAt = LocalDateTime.now()` when null, keeping existing write paths (`fundTransfer`, `utilPayment`) working without breaking callers while allowing explicit timestamps in persistence tests.
+3. Add `@Column(name = "created_at") private LocalDateTime createdAt;` with a `@PrePersist` hook that defaults `createdAt = LocalDateTime.now()` when null, keeping existing write paths (`fundTransfer`, `utilPayment`) working without breaking callers while allowing explicit timestamps in persistence tests.
 
 ## DTOs (`com.javatodev.finance.model.dto.response`)
 

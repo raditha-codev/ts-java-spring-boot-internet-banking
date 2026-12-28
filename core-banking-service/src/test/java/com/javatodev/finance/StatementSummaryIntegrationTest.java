@@ -17,6 +17,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.math.BigDecimal;
@@ -37,6 +38,9 @@ class StatementSummaryIntegrationTest {
 
     @Autowired
     private TestRestTemplate restTemplate;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     private BankAccountEntity primaryAccount;
     private BankAccountEntity otherAccount;
@@ -238,5 +242,24 @@ class StatementSummaryIntegrationTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(response.getBody()).isNotNull();
         assertThat(response.getBody().getCode()).isEqualTo(GlobalErrorCode.INVALID_PERIOD);
+    }
+
+    @Test
+    void legacyRowsWithoutCreatedAt_areNotMisattributedToCurrentMonth() {
+        jdbcTemplate.update(
+            "INSERT INTO banking_core_transaction (amount, transaction_type, reference_number, transaction_id, account_id) VALUES (?, ?, ?, ?, ?)",
+            new BigDecimal("1000.00"), "FUND_TRANSFER", "LEGACY-REF", "tx-legacy", primaryAccount.getId()
+        );
+
+        ResponseEntity<StatementSummaryResponse> response = restTemplate.getForEntity(
+            "/api/v1/account/100015003000/statement/summary",
+            StatementSummaryResponse.class
+        );
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getTotalTransactionCount()).isZero();
+        assertThat(response.getBody().getTotalCredits()).isEqualByComparingTo("0.00");
+        assertThat(response.getBody().getTotalsByType()).isEmpty();
     }
 }
