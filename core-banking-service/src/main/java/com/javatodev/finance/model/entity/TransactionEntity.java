@@ -43,9 +43,9 @@ public class TransactionEntity {
     private BankAccountEntity account;
 
     @PrePersist
-    void onCreate() {
-        if (createdAt == null) {
-            createdAt = LocalDateTime.now(ZoneOffset.UTC);
+    protected void onCreate() {
+        if (this.createdAt == null) {
+            this.createdAt = LocalDateTime.now(ZoneOffset.UTC);
         }
     }
 }

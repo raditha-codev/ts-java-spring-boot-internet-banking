@@ -11,6 +11,7 @@ import com.javatodev.finance.model.dto.BankAccount;
 import com.javatodev.finance.model.dto.UtilityAccount;
 import com.javatodev.finance.model.dto.request.FundTransferRequest;
 import com.javatodev.finance.model.dto.request.UtilityPaymentRequest;
+import com.javatodev.finance.model.dto.response.AccountBalanceAsOfResponse;
 import com.javatodev.finance.model.dto.response.FundTransferResponse;
 import com.javatodev.finance.model.dto.response.StatementExportEntry;
 import com.javatodev.finance.model.dto.response.StatementExportResponse;
@@ -28,6 +29,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -38,6 +40,7 @@ import java.time.ZoneOffset;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -105,6 +108,7 @@ public class TransactionService {
     public String internalFundTransfer(BankAccount fromBankAccount, BankAccount toBankAccount, BigDecimal amount) {
 
         String transactionId = UUID.randomUUID().toString();
+        LocalDateTime transactionTime = LocalDateTime.now(ZoneOffset.UTC);
 
         BankAccountEntity fromBankAccountEntity = bankAccountRepository.findByNumber(fromBankAccount.getNumber()).orElseThrow(EntityNotFoundException::new);
         BankAccountEntity toBankAccountEntity = bankAccountRepository.findByNumber(toBankAccount.getNumber()).orElseThrow(EntityNotFoundException::new);
@@ -113,13 +117,12 @@ public class TransactionService {
         fromBankAccountEntity.setAvailableBalance(fromBankAccountEntity.getActualBalance().subtract(amount));
         bankAccountRepository.save(fromBankAccountEntity);
 
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
-
         transactionRepository.save(TransactionEntity.builder().transactionType(TransactionType.FUND_TRANSFER)
             .referenceNumber(toBankAccountEntity.getNumber())
             .transactionId(transactionId)
-            .account(fromBankAccountEntity).amount(amount.negate())
-            .createdAt(now).build());
+            .account(fromBankAccountEntity)
+            .amount(amount.negate())
+            .createdAt(transactionTime).build());
 
         toBankAccountEntity.setActualBalance(toBankAccountEntity.getActualBalance().add(amount));
         toBankAccountEntity.setAvailableBalance(toBankAccountEntity.getActualBalance().add(amount));
@@ -128,8 +131,9 @@ public class TransactionService {
         transactionRepository.save(TransactionEntity.builder().transactionType(TransactionType.FUND_TRANSFER)
             .referenceNumber(toBankAccountEntity.getNumber())
             .transactionId(transactionId)
-            .account(toBankAccountEntity).amount(amount)
-            .createdAt(now).build());
+            .account(toBankAccountEntity)
+            .amount(amount)
+            .createdAt(transactionTime).build());
 
         return transactionId;
 
@@ -176,6 +180,34 @@ public class TransactionService {
             .build();
     }
 
+    @org.springframework.transaction.annotation.Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public AccountBalanceAsOfResponse getBalanceAsOf(String accountNumber, LocalDateTime asOf) {
+        if (asOf == null) {
+            throw new IllegalArgumentException("asOf timestamp must not be null");
+        }
+
+        BankAccountEntity account = bankAccountRepository.findByNumber(accountNumber)
+            .orElseThrow(EntityNotFoundException::new);
+
+        List<TransactionEntity> transactionsAfterAsOf =
+            transactionRepository.findByAccountNumberAndCreatedAtAfterOrderByCreatedAtDescIdDesc(accountNumber, asOf);
+
+        BigDecimal netDeltaAfterAsOf = transactionsAfterAsOf.stream()
+            .map(TransactionEntity::getAmount)
+            .filter(Objects::nonNull)
+            .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        BigDecimal currentBalance = account.getActualBalance() != null ? account.getActualBalance() : BigDecimal.ZERO;
+        BigDecimal balanceAsOf = currentBalance.subtract(netDeltaAfterAsOf);
+
+        return AccountBalanceAsOfResponse.builder()
+            .accountNumber(account.getNumber())
+            .asOf(asOf)
+            .balanceAsOf(balanceAsOf)
+            .currentBalance(currentBalance)
+            .reversedTransactionCount(transactionsAfterAsOf.size())
+            .build();
+    }
     public TransactionHistoryResponse getTransactionHistory(
         String accountNumber,
         LocalDateTime from,

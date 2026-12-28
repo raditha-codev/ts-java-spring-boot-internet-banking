@@ -5,5 +5,6 @@ public class GlobalErrorCode {
     public static final String INSUFFICIENT_FUNDS = "BANKING-CORE-SERVICE-1001";
     public static final String INVALID_PERIOD = "BANKING-CORE-SERVICE-1002";
     public static final String INVALID_DATE_RANGE = "BANKING-CORE-SERVICE-1003";
-    public static final String INVALID_STATEMENT_REQUEST = "BANKING-CORE-SERVICE-1004";
+    public static final String INVALID_REQUEST = "BANKING-CORE-SERVICE-1004";
+    public static final String INVALID_STATEMENT_REQUEST = "BANKING-CORE-SERVICE-1005";
 }

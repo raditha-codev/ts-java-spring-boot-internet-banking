@@ -1,7 +1,10 @@
 package com.javatodev.finance.controller;
 
+import com.javatodev.finance.exception.GlobalErrorCode;
+import com.javatodev.finance.exception.SimpleBankingGlobalException;
 import com.javatodev.finance.model.StatementExportFormat;
 import com.javatodev.finance.model.TransactionType;
+import com.javatodev.finance.model.dto.response.AccountBalanceAsOfResponse;
 import com.javatodev.finance.model.dto.response.StatementExportResponse;
 import com.javatodev.finance.model.dto.response.StatementSummaryResponse;
 import com.javatodev.finance.model.dto.response.TransactionHistoryResponse;
@@ -28,7 +31,10 @@ import org.springframework.web.bind.annotation.RestController;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.YearMonth;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeParseException;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -57,6 +63,20 @@ public class AccountController {
     public ResponseEntity getUtilityAccount(@PathVariable("account_name") String providerName) {
         log.info("Reading utitlity account by ID {}", providerName);
         return ResponseEntity.ok(accountService.readUtilityAccount(providerName));
+    }
+
+    @Operation(
+        summary = "Get Account Balance As Of Timestamp",
+        description = "Calculate an account's historical balance as of a given ISO-8601 timestamp (inclusive, normalized to UTC)"
+    )
+    @GetMapping("/{account_number}/balance")
+    public ResponseEntity<AccountBalanceAsOfResponse> getBalanceAsOf(
+        @PathVariable("account_number") String accountNumber,
+        @RequestParam("asOf") String asOf
+    ) {
+        LocalDateTime asOfUtc = parseAsOfUtc(asOf);
+        log.info("Reading balance for account {} as of {} (UTC)", accountNumber, asOfUtc);
+        return ResponseEntity.ok(transactionService.getBalanceAsOf(accountNumber, asOfUtc));
     }
 
     @Operation(
@@ -123,4 +143,18 @@ public class AccountController {
             .body(statement);
     }
 
+    private LocalDateTime parseAsOfUtc(String asOf) {
+        try {
+            return OffsetDateTime.parse(asOf).withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime();
+        } catch (DateTimeParseException ignored) {
+            try {
+                return LocalDateTime.parse(asOf);
+            } catch (DateTimeParseException ex) {
+                throw new SimpleBankingGlobalException(
+                    GlobalErrorCode.INVALID_REQUEST,
+                    "Invalid ISO-8601 timestamp for asOf parameter"
+                );
+            }
+        }
+    }
 }
