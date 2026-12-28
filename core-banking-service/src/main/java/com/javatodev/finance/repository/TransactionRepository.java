@@ -6,10 +6,14 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.List;
 
 public interface TransactionRepository extends JpaRepository<TransactionEntity, Long> {
+
+    List<TransactionEntity> findByAccountNumberAndCreatedAtBetweenOrderByCreatedAtDesc(
+        String accountNumber, LocalDateTime from, LocalDateTime to
+    );
 
     @Query("""
         SELECT t FROM TransactionEntity t
@@ -20,8 +24,8 @@ public interface TransactionRepository extends JpaRepository<TransactionEntity, 
         """)
     List<TransactionEntity> findStatementTransactions(
         @Param("accountNumber") String accountNumber,
-        @Param("from") Instant from,
-        @Param("to") Instant to
+        @Param("from") LocalDateTime from,
+        @Param("to") LocalDateTime to
     );
 
 }

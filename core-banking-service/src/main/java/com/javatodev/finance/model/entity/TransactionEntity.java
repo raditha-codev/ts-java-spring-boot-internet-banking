@@ -3,7 +3,7 @@ package com.javatodev.finance.model.entity;
 import com.javatodev.finance.model.TransactionType;
 
 import java.math.BigDecimal;
-import java.time.Instant;
+import java.time.LocalDateTime;
 
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
@@ -34,17 +34,17 @@ public class TransactionEntity {
 
     private String transactionId;
 
-    @Column(name = "created_at", nullable = false)
-    private Instant createdAt;
+    @Column(name = "created_at")
+    private LocalDateTime createdAt;
 
     @ManyToOne
     @JoinColumn(name = "account_id", referencedColumnName = "id")
     private BankAccountEntity account;
 
     @PrePersist
-    void prePersist() {
+    void onCreate() {
         if (createdAt == null) {
-            createdAt = Instant.now();
+            createdAt = LocalDateTime.now();
         }
     }
 

@@ -24,6 +24,8 @@ import org.springframework.test.context.ActiveProfiles;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -91,7 +93,7 @@ class StatementExportIntegrationTest {
             .transactionType(type)
             .amount(amount)
             .referenceNumber(reference)
-            .createdAt(createdAt)
+            .createdAt(LocalDateTime.ofInstant(createdAt, ZoneOffset.UTC))
             .build());
         createdTransactionIds.add(saved.getId());
     }

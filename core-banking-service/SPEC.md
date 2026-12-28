@@ -1,10 +1,102 @@
-# Specification: Account Statement Export (JSON & CSV)
+# Feature Specifications: Core Banking Account Statements
 
-## 1. User Need
+---
+
+## Feature A: Monthly Statement Summary
+
+### Overview
+
+Account holders and downstream banking clients need a consolidated statement summary for a bank account over a calendar month or explicit date-time period. Rather than fetching and summing individual ledger rows client-side, `core-banking-service` exposes a read endpoint that returns transaction counts, total credits, total debits, and net movement grouped by `TransactionType`, alongside overall period totals.
+
+### Endpoint Contract
+
+```
+GET /api/v1/account/{accountNumber}/statement/summary
+```
+
+#### Path Parameters
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `accountNumber` | `String` | Yes | Bank account number (`BankAccountEntity.number`, e.g. `100015003000`). |
+
+#### Query Parameters
+
+| Parameter | Type | Required | Format | Description |
+|---|---|---|---|---|
+| `month` | `YearMonth` | No | `yyyy-MM` (ISO-8601) | Calendar month to summarize (e.g. `2026-03`). Resolves to inclusive `[YYYY-MM-01T00:00:00, YYYY-MM-<endOfMonth>T23:59:59.999999]`. |
+| `from` | `LocalDateTime` | No | ISO-8601 (`yyyy-MM-dd'T'HH:mm:ss[.SSSSSS]`) | Inclusive period start timestamp. Must be paired with `to`. |
+| `to` | `LocalDateTime` | No | ISO-8601 (`yyyy-MM-dd'T'HH:mm:ss[.SSSSSS]`) | Inclusive period end timestamp. Must be paired with `from`. |
+
+Period resolution rules:
+- If `month` is supplied (and neither `from` nor `to` is supplied), summarize that calendar month.
+- If both `from` and `to` are supplied (and `month` is omitted), summarize the inclusive range `[from, to]`.
+- If none of `month`, `from`, or `to` is supplied, default to the current calendar month (`YearMonth.now()`).
+- Combining `month` with `from` or `to`, supplying only one of `from`/`to`, or supplying `from > to` is rejected with `400 Bad Request` (`ErrorResponse` code `BANKING-CORE-SERVICE-1002`).
+
+#### Response (`200 OK`)
+
+```json
+{
+  "accountNumber": "100015003000",
+  "periodStart": "2026-03-01T00:00:00",
+  "periodEnd": "2026-03-31T23:59:59.999999",
+  "totalTransactionCount": 3,
+  "totalCredits": 500.00,
+  "totalDebits": 175.50,
+  "netAmount": 324.50,
+  "totalsByType": [
+    {
+      "transactionType": "FUND_TRANSFER",
+      "transactionCount": 2,
+      "totalCredits": 500.00,
+      "totalDebits": 125.00,
+      "netAmount": 375.00
+    },
+    {
+      "transactionType": "UTILITY_PAYMENT",
+      "transactionCount": 1,
+      "totalCredits": 0.00,
+      "totalDebits": 50.50,
+      "netAmount": -50.50
+    }
+  ]
+}
+```
+
+#### Debit / Credit Sign Convention
+
+Matches existing `TransactionService` ledger writes (`banking_core_transaction.amount`):
+- **Credit (`amount > 0`)**: incoming inflows (e.g. receiver leg of `FUND_TRANSFER`). Adds `amount` to `totalCredits`.
+- **Debit (`amount < 0`)**: outgoing outflows (e.g. sender leg of `FUND_TRANSFER`, `UTILITY_PAYMENT`). Adds `amount.abs()` to `totalDebits` (non-negative magnitude).
+- **Net (`netAmount`)**: signed movement `totalCredits - totalDebits` (negative when debits exceed credits).
+- All monetary totals are normalized to 2 decimal places (`scale = 2`).
+
+#### Ordering
+
+- `totalsByType` contains only `TransactionType` values that have at least one transaction in the period.
+- Entries in `totalsByType` are ordered deterministically by `TransactionType.name()` ascending (`FUND_TRANSFER`, then `UTILITY_PAYMENT`).
+
+### Acceptance Criteria & Edge Cases
+
+1. **Happy path aggregation**: Mixed `FUND_TRANSFER` (credits and debits) and `UTILITY_PAYMENT` (debits) transactions for an account in the period produce accurate per-type counts, `totalCredits`, `totalDebits`, `netAmount`, and matching overall totals.
+2. **Debit/credit sign handling**: Positive amounts accumulate into `totalCredits` only; negative amounts accumulate their absolute value into `totalDebits` only; `netAmount` equals `totalCredits - totalDebits` (including negative net when debits exceed credits).
+3. **Inclusive period boundaries**: Transactions with `createdAt == periodStart` and `createdAt == periodEnd` are **included**; transactions strictly before `periodStart` or strictly after `periodEnd` are **excluded**.
+4. **Empty period**: An existing account with zero transactions in the requested period returns `200 OK` with `totalTransactionCount = 0`, `totalCredits = 0.00`, `totalDebits = 0.00`, `netAmount = 0.00`, and `totalsByType = []`.
+5. **Account isolation**: Transactions belonging to other accounts in the same period do not affect the requested account's summary.
+6. **Unknown account**: Requesting a summary for a non-existent `accountNumber` throws `EntityNotFoundException` (`BANKING-CORE-SERVICE-1000`), handled by `GlobalExceptionHandler`.
+7. **Invalid period parameters**: `from > to`, partial `from`/`to`, or combining `month` with `from`/`to` throws `InvalidPeriodException` (`BANKING-CORE-SERVICE-1002`), returning `400 Bad Request` with `ErrorResponse`.
+8. **Deterministic grouping order**: `totalsByType` is always ordered by `TransactionType.name()` ascending regardless of repository/database row order.
+
+---
+
+## Feature B: Account Statement Export (JSON & CSV)
+
+### 1. User Need
 
 Account holders and downstream reporting consumers need to export a bank account's transaction history from `core-banking-service` as either structured JSON or RFC 4180 CSV, optionally scoped to an inclusive UTC date/time window.
 
-## 2. Endpoint Contract
+### 2. Endpoint Contract
 
 - **Method & Path:** `GET /api/v1/account/{accountNumber}/statement/export`
 - **Controller:** `com.javatodev.finance.controller.AccountController`
@@ -13,9 +105,9 @@ Account holders and downstream reporting consumers need to export a bank account
 - **Query Parameters:**
   - `from` (optional, ISO-8601 UTC `Instant`, e.g. `2026-01-01T00:00:00Z`): Inclusive lower bound on `createdAt`. When omitted, no lower bound is applied.
   - `to` (optional, ISO-8601 UTC `Instant`, e.g. `2026-01-31T23:59:59Z`): Inclusive upper bound on `createdAt`. When omitted, no upper bound is applied.
-  - `format` (optional, `json` | `csv`, case-insensitive): Explicit projection format. When omitted, negotiated from the HTTP `Accept` header (`text/csv` selects CSV; all other values or absence default to JSON).
+  - `format` (optional, `json` | `csv`, case-insensitive): Explicit projection format. When omitted (`null`), negotiated from the HTTP `Accept` header using RFC 9110 media-type quality values (`text/csv` selects CSV when positive quality `>=` `application/json`; all other values or absence default to JSON). Any explicit non-null `format` value other than `json` or `csv` (including blank) is rejected with `400 Bad Request`.
 
-### 2.1 JSON Projection (`format=json` or default)
+#### 2.1 JSON Projection (`format=json` or default)
 
 - **HTTP Status:** `200 OK`
 - **Content-Type:** `application/json`
@@ -39,7 +131,7 @@ Account holders and downstream reporting consumers need to export a bank account
   }
   ```
 
-### 2.2 CSV Projection (`format=csv` or `Accept: text/csv`)
+#### 2.2 CSV Projection (`format=csv` or `Accept: text/csv`)
 
 - **HTTP Status:** `200 OK`
 - **Content-Type:** `text/csv; charset=UTF-8`
@@ -54,7 +146,7 @@ Account holders and downstream reporting consumers need to export a bank account
   - `amount` uses `BigDecimal.toPlainString()` (no scientific notation, sign preserved).
   - `createdAt` uses ISO-8601 UTC (`Instant.toString()`).
 
-## 3. Filtering & Ordering
+### 3. Filtering & Ordering
 
 - **Ordering:** Most-recent-first (`createdAt DESC`), with deterministic tie-breaker `id DESC` when multiple transactions share the same `createdAt` instant.
 - **Date-Range Bounds:** **Inclusive** on both ends (`createdAt >= from` and `createdAt <= to`).
@@ -63,15 +155,15 @@ Account holders and downstream reporting consumers need to export a bank account
   - Only `to` provided: all transactions with `createdAt <= to`.
   - Both `from` and `to` provided: all transactions with `from <= createdAt <= to`.
 
-## 4. Acceptance Criteria & Edge Cases
+### 4. Acceptance Criteria & Edge Cases
 
 1. **Happy path (JSON & CSV):** Returns all matching transactions for an existing account in most-recent-first order (`createdAt DESC, id DESC`), projecting `transactionId`, `transactionType`, `amount`, `referenceNumber`, and `createdAt`.
 2. **Exact range boundaries (inclusive):** Transactions whose `createdAt` equals `from` or equals `to` (including `from == to`) are included; transactions strictly before `from` or strictly after `to` are excluded.
 3. **Empty history:** An existing account with zero matching transactions returns `200 OK`:
    - JSON: `totalTransactions: 0`, `entries: []`.
    - CSV: header row only (`transactionId,transactionType,amount,referenceNumber,createdAt\r\n`).
-4. **Unknown account:** Requesting an export for a non-existent `accountNumber` throws `EntityNotFoundException` (`GlobalErrorCode.ERROR_ENTITY_NOT_FOUND`), returning `400 Bad Request` with `ErrorResponse` via `GlobalExceptionHandler` (matching `AccountService.readBankAccount`).
-5. **Invalid date range (`from > to`):** Throws `InvalidStatementRequestException` (`SimpleBankingGlobalException`), returning `400 Bad Request` with `ErrorResponse`.
-6. **Unsupported `format` parameter:** Values other than `json` or `csv` (case-insensitive) throw `InvalidStatementRequestException`, returning `400 Bad Request` with `ErrorResponse`.
+4. **Unknown account:** Requesting an export for a non-existent `accountNumber` throws `EntityNotFoundException` (`GlobalErrorCode.ERROR_ENTITY_NOT_FOUND`), returning `400 Bad Request` with `ErrorResponse` (`application/json`) via `GlobalExceptionHandler` (matching `AccountService.readBankAccount`).
+5. **Invalid date range (`from > to`):** Throws `InvalidStatementRequestException` (`GlobalErrorCode.INVALID_STATEMENT_REQUEST = "BANKING-CORE-SERVICE-1003"`), returning `400 Bad Request` with `ErrorResponse`.
+6. **Unsupported `format` parameter:** Explicit values other than `json` or `csv` (case-insensitive, including blank) throw `InvalidStatementRequestException`, returning `400 Bad Request` with `ErrorResponse`.
 7. **Special characters in CSV fields:** Values containing commas, double quotes, CR, or LF (e.g., `referenceNumber = "INV, \"Q4\"\nLine2"`) are properly RFC 4180 quoted and escaped without corrupting column alignment.
 8. **Persistence compatibility:** Flyway migrations apply cleanly on H2 (`local` profile, `ddl-auto: validate`) and MySQL, and JPA reads of `TransactionEntity` support multiple transactions per account.
