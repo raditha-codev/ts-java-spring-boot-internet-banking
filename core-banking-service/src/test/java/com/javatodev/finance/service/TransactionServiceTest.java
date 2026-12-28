@@ -4,6 +4,7 @@ import com.javatodev.finance.exception.EntityNotFoundException;
 import com.javatodev.finance.exception.GlobalErrorCode;
 import com.javatodev.finance.exception.InsufficientFundsException;
 import com.javatodev.finance.exception.InvalidPeriodException;
+import com.javatodev.finance.exception.InvalidStatementRequestException;
 import com.javatodev.finance.exception.SimpleBankingGlobalException;
 import com.javatodev.finance.model.TransactionType;
 import com.javatodev.finance.model.dto.BankAccount;
@@ -12,6 +13,7 @@ import com.javatodev.finance.model.dto.request.FundTransferRequest;
 import com.javatodev.finance.model.dto.request.UtilityPaymentRequest;
 import com.javatodev.finance.model.dto.response.AccountBalanceAsOfResponse;
 import com.javatodev.finance.model.dto.response.FundTransferResponse;
+import com.javatodev.finance.model.dto.response.StatementExportResponse;
 import com.javatodev.finance.model.dto.response.StatementSummaryResponse;
 import com.javatodev.finance.model.dto.response.TransactionHistoryResponse;
 import com.javatodev.finance.model.dto.response.TransactionTypeSummary;
@@ -29,8 +31,10 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
+import java.time.ZoneOffset;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
@@ -199,6 +203,109 @@ class TransactionServiceTest {
             transactionService.fundTransfer(new FundTransferRequest("A1", "A2", BigDecimal.valueOf(100)));
         });
     }
+    @Test
+    void exportStatement_returnsProjectedEntriesInRepositoryOrder() {
+        BankAccountEntity account = new BankAccountEntity();
+        account.setNumber("A1");
+        Instant from = Instant.parse("2026-01-01T00:00:00Z");
+        Instant to = Instant.parse("2026-01-31T23:59:59Z");
+        LocalDateTime fromUtc = LocalDateTime.ofInstant(from, ZoneOffset.UTC);
+        LocalDateTime toUtc = LocalDateTime.ofInstant(to, ZoneOffset.UTC);
+        LocalDateTime newer = LocalDateTime.of(2026, 1, 20, 10, 0, 0);
+        LocalDateTime older = LocalDateTime.of(2026, 1, 5, 9, 0, 0);
+
+        TransactionEntity txNewer = TransactionEntity.builder()
+            .id(2L)
+            .transactionId("tx-2")
+            .transactionType(TransactionType.UTILITY_PAYMENT)
+            .amount(new BigDecimal("-40.00"))
+            .referenceNumber("REF-2")
+            .createdAt(newer)
+            .account(account)
+            .build();
+        TransactionEntity txOlder = TransactionEntity.builder()
+            .id(1L)
+            .transactionId("tx-1")
+            .transactionType(TransactionType.FUND_TRANSFER)
+            .amount(new BigDecimal("200.00"))
+            .referenceNumber("REF-1")
+            .createdAt(older)
+            .account(account)
+            .build();
+
+        when(bankAccountRepository.findByNumber("A1")).thenReturn(Optional.of(account));
+        when(transactionRepository.findStatementTransactions("A1", fromUtc, toUtc)).thenReturn(List.of(txNewer, txOlder));
+
+        StatementExportResponse response = transactionService.exportStatement("A1", from, to);
+
+        assertEquals("A1", response.getAccountNumber());
+        assertEquals(from, response.getFrom());
+        assertEquals(to, response.getTo());
+        assertNotNull(response.getExportedAt());
+        assertEquals(2, response.getTotalTransactions());
+        assertEquals("tx-2", response.getEntries().get(0).getTransactionId());
+        assertEquals(new BigDecimal("-40.00"), response.getEntries().get(0).getAmount());
+        assertEquals("tx-1", response.getEntries().get(1).getTransactionId());
+    }
+
+    @Test
+    void exportStatement_emptyHistory_returnsZeroEntries() {
+        BankAccountEntity account = new BankAccountEntity();
+        account.setNumber("A1");
+        when(bankAccountRepository.findByNumber("A1")).thenReturn(Optional.of(account));
+        when(transactionRepository.findStatementTransactions("A1", null, null)).thenReturn(List.of());
+
+        StatementExportResponse response = transactionService.exportStatement("A1", null, null);
+
+        assertEquals("A1", response.getAccountNumber());
+        assertEquals(0, response.getTotalTransactions());
+        assertTrue(response.getEntries().isEmpty());
+    }
+
+    @Test
+    void exportStatement_unknownAccount_throwsEntityNotFound() {
+        when(bankAccountRepository.findByNumber("UNKNOWN")).thenReturn(Optional.empty());
+
+        assertThrows(EntityNotFoundException.class, () -> transactionService.exportStatement("UNKNOWN", null, null));
+        verify(transactionRepository, never()).findStatementTransactions(any(), any(), any());
+    }
+
+    @Test
+    void exportStatement_fromAfterTo_throwsInvalidStatementRequest() {
+        Instant from = Instant.parse("2026-02-01T00:00:00Z");
+        Instant to = Instant.parse("2026-01-01T00:00:00Z");
+
+        assertThrows(InvalidStatementRequestException.class, () -> transactionService.exportStatement("A1", from, to));
+        verify(bankAccountRepository, never()).findByNumber(any());
+        verify(transactionRepository, never()).findStatementTransactions(any(), any(), any());
+    }
+
+    @Test
+    void exportStatementCsv_formatsHeaderAndEscapedRows() {
+        BankAccountEntity account = new BankAccountEntity();
+        account.setNumber("A1");
+        LocalDateTime ts = LocalDateTime.of(2026, 1, 15, 12, 0, 0);
+        TransactionEntity tx = TransactionEntity.builder()
+            .id(1L)
+            .transactionId("tx-1")
+            .transactionType(TransactionType.UTILITY_PAYMENT)
+            .amount(new BigDecimal("-15.00"))
+            .referenceNumber("BILL, \"JAN\"")
+            .createdAt(ts)
+            .account(account)
+            .build();
+
+        when(bankAccountRepository.findByNumber("A1")).thenReturn(Optional.of(account));
+        when(transactionRepository.findStatementTransactions("A1", null, null)).thenReturn(List.of(tx));
+
+        String csv = transactionService.exportStatementCsv("A1", null, null);
+        assertEquals(
+            "transactionId,transactionType,amount,referenceNumber,createdAt\r\n" +
+            "tx-1,UTILITY_PAYMENT,-15.00,\"BILL, \"\"JAN\"\"\",2026-01-15T12:00:00Z\r\n",
+            csv
+        );
+    }
+
     @Test
     void getBalanceAsOf_reversesMixedTransactionsAfterAsOf() {
         LocalDateTime asOf = LocalDateTime.of(2026, 1, 15, 12, 0, 0);

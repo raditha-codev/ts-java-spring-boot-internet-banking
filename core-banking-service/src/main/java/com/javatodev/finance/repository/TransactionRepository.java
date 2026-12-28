@@ -17,7 +17,6 @@ public interface TransactionRepository extends JpaRepository<TransactionEntity, 
         String accountNumber,
         LocalDateTime asOf
     );
-
     @Query("""
         SELECT t FROM TransactionEntity t
         WHERE t.account.number = :accountNumber
@@ -33,10 +32,23 @@ public interface TransactionRepository extends JpaRepository<TransactionEntity, 
         @Param("type") TransactionType type,
         Pageable pageable
     );
-
     List<TransactionEntity> findByAccountNumberAndCreatedAtBetweenOrderByCreatedAtDesc(
         String accountNumber,
         LocalDateTime from,
         LocalDateTime to
     );
+
+    @Query("""
+        SELECT t FROM TransactionEntity t
+        WHERE t.account.number = :accountNumber
+          AND (:from IS NULL OR t.createdAt >= :from)
+          AND (:to IS NULL OR t.createdAt <= :to)
+        ORDER BY t.createdAt DESC, t.id DESC
+        """)
+    List<TransactionEntity> findStatementTransactions(
+        @Param("accountNumber") String accountNumber,
+        @Param("from") LocalDateTime from,
+        @Param("to") LocalDateTime to
+    );
+
 }

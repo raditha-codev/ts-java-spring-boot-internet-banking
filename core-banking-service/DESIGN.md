@@ -1,6 +1,10 @@
-# Technical Design: Balance-as-of-Date Query
+# Technical Design: Core Banking Account Statements & Balances
 
-## 1. Overview
+---
+
+## Feature 0: Balance-as-of-Date Query
+
+### 1. Overview
 
 This design extends `core-banking-service` to support `GET /api/v1/account/{account_number}/balance?asOf=<ISO-8601-datetime>` while strictly following existing module patterns (Lombok `@RequiredArgsConstructor`, `@Builder`, Spring Data JPA, Flyway additive migrations, `@Operation`/`@Tag` OpenAPI annotations, and `EntityNotFoundException`).
 
@@ -91,9 +95,9 @@ This keeps all `/api/v1/account/{account_number}/...` routes co-located on `Acco
 
 ---
 
-# Technical Design: Account Statement & Transaction History
+## Feature 1: Account Transaction History
 
-## Schema & Migration
+### Schema & Migration
 
 Uses the additive Flyway migration `V1.0.20261228093000__add_transaction_created_at.sql` (detailed in the Monthly Statement Summary section below), which adds `created_at TIMESTAMP(6) NULL DEFAULT NULL` and composite index `idx_banking_core_transaction_account_created_at (account_id, created_at)` to `banking_core_transaction`.
 
@@ -103,7 +107,7 @@ Uses the additive Flyway migration `V1.0.20261228093000__add_transaction_created
 
 1. `@NoArgsConstructor` and `@AllArgsConstructor` alongside `@Builder` so Hibernate can instantiate `TransactionEntity` on read queries.
 2. `@ManyToOne(fetch = FetchType.LAZY)` on `account` (matching `BankAccountEntity.user`).
-3. `@Column(name = "created_at") private LocalDateTime createdAt;` with `@PrePersist` defaulting `createdAt` to `LocalDateTime.now()` when unset.
+3. `@Column(name = "created_at") private LocalDateTime createdAt;` with `@PrePersist` defaulting `createdAt` to `LocalDateTime.now(ZoneOffset.UTC)` when unset.
 
 ## DTOs (`model/dto/response/`)
 
@@ -169,60 +173,51 @@ Add the read endpoint to `AccountController` (`@RequestMapping("/api/v1/account"
 
 ---
 
-# Technical Design: Monthly Statement Summary
-
-## Existing Symbols & Patterns
+## 1. Existing Symbols & Patterns
 
 | Layer | Existing Symbol | Pattern to Match |
 |---|---|---|
 | Controller | `AccountController` (`@RequestMapping("/api/v1/account")`) | `@RestController`, `@RequiredArgsConstructor`, `@Tag`, `@Operation`, `@GetMapping`, `@PathVariable`, `ResponseEntity.ok(...)` |
-| Service | `TransactionService` (`@Service @Transactional`) | Constructor injection via `@RequiredArgsConstructor`, account lookup via `AccountService.readBankAccount(accountNumber)` |
-| Repository | `TransactionRepository` (`JpaRepository<TransactionEntity, Long>`) | Spring Data JPA derived queries |
+| Service | `TransactionService` (`@Service @Transactional`) | Constructor injection via `@RequiredArgsConstructor`, account lookup via `AccountService.readBankAccount(accountNumber)` / `BankAccountRepository.findByNumber(accountNumber)` |
+| Repository | `TransactionRepository` (`JpaRepository<TransactionEntity, Long>`) | Spring Data JPA derived queries and `@Query` JPQL |
 | Entity | `TransactionEntity` (`@Table(name = "banking_core_transaction")`) | Lombok `@Getter`/`@Setter`/`@Builder` + JPA constructors |
 | DTO | `model/dto/response/FundTransferResponse` | Lombok `@Builder`, `@Getter`, `@Setter` (plus `@NoArgsConstructor`, `@AllArgsConstructor` for Jackson deserialization) |
-| Exceptions | `SimpleBankingGlobalException`, `EntityNotFoundException`, `GlobalErrorCode`, `GlobalExceptionHandler` | Domain exceptions extend `SimpleBankingGlobalException` with a `GlobalErrorCode` constant |
+| Exceptions | `SimpleBankingGlobalException`, `EntityNotFoundException`, `GlobalErrorCode`, `GlobalExceptionHandler` | Domain exceptions extend `SimpleBankingGlobalException(code, message)` with a `GlobalErrorCode` constant; `GlobalExceptionHandler` returns `400 Bad Request` with `MediaType.APPLICATION_JSON` `ErrorResponse` |
 | Migrations | `src/main/resources/db/migration/V1.0.<timestamp>__<desc>.sql` | Additive Flyway SQL migrations compatible with MySQL 8 and H2 `MODE=MySQL` |
 
-## Schema Change (Flyway Migration)
+## 2. Shared Schema & Entity Updates
 
-`banking_core_transaction` (created by `V1.0.20210429210839__create_transaction_table.sql`) currently has no timestamp column. We add an **additive** migration without modifying any applied migration:
+### Flyway Migration
 
-- **File**: `src/main/resources/db/migration/V1.0.20261228093000__add_transaction_created_at.sql`
-- **Changes**:
+`banking_core_transaction` (created by `V1.0.20210429210839__create_transaction_table.sql`) originally had no timestamp column. Both statement features share the additive migration:
+
+- **File:** `src/main/resources/db/migration/V1.0.20261228093000__add_transaction_created_at.sql`
+- **Changes:**
   - `ALTER TABLE banking_core_transaction ADD COLUMN created_at TIMESTAMP(6) NULL DEFAULT NULL;`
   - `CREATE INDEX idx_banking_core_transaction_account_created_at ON banking_core_transaction (account_id, created_at);`
-- **Rationale**: `TIMESTAMP(6)` preserves microsecond precision in both MySQL 8 and H2 `MODE=MySQL`, avoids nanosecond round-up into the next month on `23:59:59.999999`, and validates cleanly under `spring.jpa.hibernate.ddl-auto=validate` (`application-local.yml`). Leaving `created_at` nullable with `DEFAULT NULL` ensures pre-migration rows without a recorded timestamp are not misattributed to the upgrade month, while new rows are stamped by `@PrePersist`.
+- **Rationale:** `TIMESTAMP(6)` preserves microsecond precision in both MySQL 8 and H2 `MODE=MySQL`, avoids nanosecond round-up on `23:59:59.999999`, and validates cleanly under `spring.jpa.hibernate.ddl-auto=validate` (`application-local.yml`). Leaving `created_at` nullable with `DEFAULT NULL` ensures pre-migration rows without a recorded timestamp are not misattributed to the upgrade timestamp, while new rows are stamped by `@PrePersist` and `TransactionService` write paths.
 
-## Entity Updates (`TransactionEntity`)
+### `TransactionEntity`
 
 1. Add `@NoArgsConstructor` and `@AllArgsConstructor` — previously `TransactionEntity` had only `@Builder`, which suppresses the JPA-required no-arg constructor and causes Hibernate instantiation failures on reads.
 2. Change `account` mapping from `@OneToOne(cascade = CascadeType.ALL)` to `@ManyToOne` (`@JoinColumn(name = "account_id", referencedColumnName = "id")`), matching `BankAccountEntity.user` and the non-unique `account_id` foreign key index on `banking_core_transaction` so an account can hold multiple transactions cleanly.
-3. Add `@Column(name = "created_at") private LocalDateTime createdAt;` with a `@PrePersist` hook that defaults `createdAt = LocalDateTime.now()` when null, keeping existing write paths (`fundTransfer`, `utilPayment`) working without breaking callers while allowing explicit timestamps in persistence tests.
+3. Add `@Column(name = "created_at") private LocalDateTime createdAt;` with a `@PrePersist` hook that defaults `createdAt = LocalDateTime.now(ZoneOffset.UTC)` when null, and populate `.createdAt(LocalDateTime.now(ZoneOffset.UTC))` in `TransactionService` write paths (`utilPayment`, `internalFundTransfer`), keeping all stored timestamps, default statement summary periods (`YearMonth.now(ZoneOffset.UTC)`), and UTC statement exports consistent across server timezones.
 
-## DTOs (`com.javatodev.finance.model.dto.response`)
+---
 
-- **`TransactionTypeSummary`**:
-  - `TransactionType transactionType`
-  - `long transactionCount`
-  - `BigDecimal totalCredits`
-  - `BigDecimal totalDebits`
-  - `BigDecimal netAmount`
-- **`StatementSummaryResponse`**:
-  - `String accountNumber`
-  - `LocalDateTime periodStart`
-  - `LocalDateTime periodEnd`
-  - `long totalTransactionCount`
-  - `BigDecimal totalCredits`
-  - `BigDecimal totalDebits`
-  - `BigDecimal netAmount`
-  - `List<TransactionTypeSummary> totalsByType`
+## 3. Feature A: Monthly Statement Summary
 
-## Exception Handling
+### DTOs (`com.javatodev.finance.model.dto.response`)
 
-- Add `GlobalErrorCode.INVALID_PERIOD = "BANKING-CORE-SERVICE-1002"`.
-- Add `InvalidPeriodException extends SimpleBankingGlobalException` so `GlobalExceptionHandler` automatically maps invalid period requests to `400 Bad Request` with `ErrorResponse`.
+- **`TransactionTypeSummary`**: `transactionType`, `transactionCount`, `totalCredits`, `totalDebits`, `netAmount`
+- **`StatementSummaryResponse`**: `accountNumber`, `periodStart`, `periodEnd`, `totalTransactionCount`, `totalCredits`, `totalDebits`, `netAmount`, `totalsByType`
 
-## Repository (`TransactionRepository`)
+### Exception Handling
+
+- `GlobalErrorCode.INVALID_PERIOD = "BANKING-CORE-SERVICE-1002"`
+- `InvalidPeriodException extends SimpleBankingGlobalException`
+
+### Repository (`TransactionRepository`)
 
 ```java
 List<TransactionEntity> findByAccountNumberAndCreatedAtBetweenOrderByCreatedAtDesc(
@@ -230,42 +225,77 @@ List<TransactionEntity> findByAccountNumberAndCreatedAtBetweenOrderByCreatedAtDe
 );
 ```
 
-Spring Data JPA translates `Between` to SQL `created_at BETWEEN ? AND ?`, which is **inclusive** on both `from` and `to`. Ordering by `createdAt DESC` aligns with the repository's most-recent-first convention.
+Spring Data JPA translates `Between` to SQL `created_at BETWEEN ? AND ?`, which is **inclusive** on both `from` and `to`.
 
-## Service Aggregation (`TransactionService`)
+### Service (`TransactionService.getStatementSummary`)
 
-Add `StatementSummaryResponse getStatementSummary(String accountNumber, YearMonth month, LocalDateTime from, LocalDateTime to)`:
+1. Resolve and validate `[periodStart, periodEnd]`: reject `month` combined with `from`/`to`, partial `from`/`to`, or `from > to` with `InvalidPeriodException`; for `month` (or default `YearMonth.now()`), use `[YYYY-MM-01T00:00:00, YYYY-MM-<endOfMonth>T23:59:59.999999]`.
+2. Verify account exists via `accountService.readBankAccount(accountNumber)`.
+3. Fetch matching rows via `findByAccountNumberAndCreatedAtBetweenOrderByCreatedAtDesc`.
+4. Group by `TransactionType`, accumulate credits (`amount > 0`), debits (`amount < 0`, absolute value), and `netAmount = totalCredits - totalDebits` at scale 2 (`RoundingMode.HALF_UP`), sorted deterministically by `TransactionType.name()`.
 
-1. Resolve and validate `[periodStart, periodEnd]`:
-   - Reject `month != null && (from != null || to != null)`, partial `from`/`to`, or `from.isAfter(to)` with `InvalidPeriodException`.
-   - For `month != null` (or default `YearMonth.now()`): `periodStart = target.atDay(1).atStartOfDay()`, `periodEnd = target.atEndOfMonth().atTime(23, 59, 59, 999_999_000)`.
-2. Verify account exists via `accountService.readBankAccount(accountNumber)` (throws `EntityNotFoundException` if unknown).
-3. Fetch matching rows via `transactionRepository.findByAccountNumberAndCreatedAtBetweenOrderByCreatedAtDesc(accountNumber, periodStart, periodEnd)`.
-4. Aggregate by `TransactionType`:
-   - Partition each row's `amount`: positive -> `totalCredits`, negative -> `totalDebits += amount.abs()`.
-   - Compute `netAmount = totalCredits.subtract(totalDebits)` and normalize all monetary fields to scale 2 (`setScale(2, RoundingMode.HALF_UP)`).
-   - Sort `totalsByType` by `Comparator.comparing(s -> s.getTransactionType().name())`.
-   - Sum across groups for `totalTransactionCount`, `totalCredits`, `totalDebits`, `netAmount` (all `0.00` / `0` / `[]` when empty).
+### Controller (`AccountController.getStatementSummary`)
 
-## Controller (`AccountController`)
+- `GET /api/v1/account/{accountNumber}/statement/summary` with optional `month` (`yyyy-MM`), `from` (ISO `LocalDateTime`), and `to` (ISO `LocalDateTime`).
 
-Inject `TransactionService` into `AccountController` (constructor injection via `@RequiredArgsConstructor`) and expose:
+---
+
+## 4. Feature B: Account Statement Export (JSON & CSV)
+
+### DTOs, Format Resolution & CSV Serializer
+
+- `model/dto/response/StatementExportEntry.java` — projection of a single ledger entry (`transactionId`, `transactionType`, `amount`, `referenceNumber`, `createdAt` as UTC `Instant`).
+- `model/dto/response/StatementExportResponse.java` — JSON envelope (`accountNumber`, `from`, `to`, `exportedAt`, `totalTransactions`, `entries`).
+- `model/StatementExportFormat.java` — enum `JSON`, `CSV` with `resolve(String formatParam, String acceptHeader)`:
+  - Any non-null `formatParam` is treated as explicit (`json` | `csv`, case-insensitive; all others including blank throw `InvalidStatementRequestException`).
+  - When `formatParam` is `null`, parses `Accept` via Spring `MediaType.parseMediaTypes`, honoring `q` quality values (including `q=0`), selecting `CSV` only when explicit `text/csv` quality is `> 0` and `>=` `application/json` quality.
+- `service/StatementCsvSerializer.java` — stateless utility rendering `StatementExportResponse` into RFC 4180 CSV (`\r\n` CRLF, header row always emitted, fields containing `,`, `"`, `\r`, or `\n` quoted with `""` escaping, and free-text formula-injection neutralization on `transactionId`/`referenceNumber`).
+
+### Exception Handling
+
+- `GlobalErrorCode.INVALID_STATEMENT_REQUEST = "BANKING-CORE-SERVICE-1005"`
+- `InvalidStatementRequestException extends SimpleBankingGlobalException`
+- `GlobalExceptionHandler.handleGlobalException(...)` explicitly sets `.contentType(MediaType.APPLICATION_JSON)` so error responses remain structured JSON even when the caller sent `Accept: text/csv`.
+
+### Repository (`TransactionRepository`)
 
 ```java
-@Operation(
-    summary = "Get Monthly Statement Summary",
-    description = "Retrieve transaction totals and counts grouped by transaction type for an account over a month or inclusive date-time period"
-)
-@GetMapping("/{accountNumber}/statement/summary")
-public ResponseEntity<StatementSummaryResponse> getStatementSummary(
-    @PathVariable("accountNumber") String accountNumber,
-    @RequestParam(value = "month", required = false) @DateTimeFormat(pattern = "yyyy-MM") YearMonth month,
-    @RequestParam(value = "from", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
-    @RequestParam(value = "to", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to
-)
+@Query("""
+    SELECT t FROM TransactionEntity t
+    WHERE t.account.number = :accountNumber
+      AND (:from IS NULL OR t.createdAt >= :from)
+      AND (:to IS NULL OR t.createdAt <= :to)
+    ORDER BY t.createdAt DESC, t.id DESC
+    """)
+List<TransactionEntity> findStatementTransactions(
+    @Param("accountNumber") String accountNumber,
+    @Param("from") LocalDateTime from,
+    @Param("to") LocalDateTime to
+);
 ```
 
-## Verification Plan
+- Uses `>=` and `<=` for inclusive bounds on both ends.
+- Orders most-recent-first (`createdAt DESC`) with deterministic tie-breaker `id DESC`.
 
-1. **Unit tests (`TransactionServiceTest`)**: Constructor-wired Mockito tests covering happy-path multi-type aggregation, debit/credit sign handling (including net-negative period), empty period, `month` resolution (including leap-year/28-day/31-day end-of-month), explicit `from`/`to` passthrough, unknown account (`EntityNotFoundException`), invalid period combinations (`InvalidPeriodException`), and deterministic `totalsByType` ordering.
-2. **H2 persistence & HTTP integration test (`StatementSummaryIntegrationTest`)**: `@SpringBootTest(webEnvironment = RANDOM_PORT)` with `@ActiveProfiles("local")` running real Flyway migrations against H2 (`ddl-auto: validate`), seeding transactions across accounts and boundary timestamps, and asserting SQL/JPA boundary inclusion (`== from`, `== to`), exclusion (`from - 1s`, `to + 1s`), account isolation, aggregation accuracy, empty period, unknown account, and invalid period responses end-to-end.
+### Service (`TransactionService.exportStatement` / `exportStatementCsv`)
+
+- `exportStatement(String accountNumber, Instant from, Instant to)`:
+  1. Validates `from == null || to == null || !from.isAfter(to)`; otherwise throws `InvalidStatementRequestException`.
+  2. Verifies account existence via `bankAccountRepository.findByNumber(accountNumber).orElseThrow(...)`.
+  3. Converts optional UTC `Instant` bounds to `LocalDateTime` via `ZoneOffset.UTC` and fetches `transactionRepository.findStatementTransactions(accountNumber, fromUtc, toUtc)`.
+  4. Maps each `TransactionEntity` to `StatementExportEntry` (`createdAt` converted to UTC `Instant`, null-safe for pre-migration rows) and wraps in `StatementExportResponse`.
+- `exportStatementCsv(String accountNumber, Instant from, Instant to)`:
+  - Calls `exportStatement(accountNumber, from, to)` and renders via `StatementCsvSerializer.toCsv(response)`.
+
+### Controller (`AccountController.exportStatement`)
+
+- `GET /api/v1/account/{accountNumber}/statement/export` with optional `from` (ISO `Instant`), `to` (ISO `Instant`), `format`, and `Accept` header.
+- For `CSV`: returns `200 OK`, `Content-Type: text/csv; charset=UTF-8`, `Content-Disposition: attachment; filename="statement-{safeAccountNumber}.csv"`.
+- For `JSON`: returns `200 OK`, `Content-Type: application/json`, body `StatementExportResponse`.
+
+---
+
+## 5. Verification Plan
+
+1. **Unit tests (`TransactionServiceTest` & `StatementCsvSerializerTest`):** Plain JUnit 5 + Mockito tests covering statement summary aggregation/validation, statement export projection/empty/errors, format negotiation/validation, and RFC 4180 CSV escaping + formula neutralization.
+2. **H2 persistence & HTTP integration tests (`StatementSummaryIntegrationTest` & `StatementExportIntegrationTest` with `@ActiveProfiles("local")`):** Run real Flyway migrations + Hibernate `ddl-auto: validate` against H2, verifying both endpoints end-to-end across inclusive boundaries, ordering, empty history, special characters, account isolation, and error responses.

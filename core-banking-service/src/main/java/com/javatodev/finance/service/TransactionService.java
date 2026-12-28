@@ -4,6 +4,7 @@ import com.javatodev.finance.exception.EntityNotFoundException;
 import com.javatodev.finance.exception.GlobalErrorCode;
 import com.javatodev.finance.exception.InsufficientFundsException;
 import com.javatodev.finance.exception.InvalidPeriodException;
+import com.javatodev.finance.exception.InvalidStatementRequestException;
 import com.javatodev.finance.exception.SimpleBankingGlobalException;
 import com.javatodev.finance.model.TransactionType;
 import com.javatodev.finance.model.dto.BankAccount;
@@ -12,6 +13,8 @@ import com.javatodev.finance.model.dto.request.FundTransferRequest;
 import com.javatodev.finance.model.dto.request.UtilityPaymentRequest;
 import com.javatodev.finance.model.dto.response.AccountBalanceAsOfResponse;
 import com.javatodev.finance.model.dto.response.FundTransferResponse;
+import com.javatodev.finance.model.dto.response.StatementExportEntry;
+import com.javatodev.finance.model.dto.response.StatementExportResponse;
 import com.javatodev.finance.model.dto.response.StatementSummaryResponse;
 import com.javatodev.finance.model.dto.response.TransactionHistoryItem;
 import com.javatodev.finance.model.dto.response.TransactionHistoryResponse;
@@ -30,6 +33,7 @@ import org.springframework.transaction.annotation.Isolation;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
@@ -135,6 +139,47 @@ public class TransactionService {
 
     }
 
+    public StatementExportResponse exportStatement(String accountNumber, Instant from, Instant to) {
+        if (from != null && to != null && from.isAfter(to)) {
+            throw new InvalidStatementRequestException("Query parameter 'from' must not be after 'to'.");
+        }
+
+        bankAccountRepository.findByNumber(accountNumber)
+            .orElseThrow(() -> new EntityNotFoundException("Bank account not found: " + accountNumber));
+
+        LocalDateTime fromUtc = from != null ? LocalDateTime.ofInstant(from, ZoneOffset.UTC) : null;
+        LocalDateTime toUtc = to != null ? LocalDateTime.ofInstant(to, ZoneOffset.UTC) : null;
+
+        List<StatementExportEntry> entries = transactionRepository
+            .findStatementTransactions(accountNumber, fromUtc, toUtc)
+            .stream()
+            .map(this::toExportEntry)
+            .toList();
+
+        return StatementExportResponse.builder()
+            .accountNumber(accountNumber)
+            .from(from)
+            .to(to)
+            .exportedAt(Instant.now())
+            .totalTransactions(entries.size())
+            .entries(entries)
+            .build();
+    }
+
+    public String exportStatementCsv(String accountNumber, Instant from, Instant to) {
+        return StatementCsvSerializer.toCsv(exportStatement(accountNumber, from, to));
+    }
+
+    private StatementExportEntry toExportEntry(TransactionEntity entity) {
+        return StatementExportEntry.builder()
+            .transactionId(entity.getTransactionId())
+            .transactionType(entity.getTransactionType())
+            .amount(entity.getAmount())
+            .referenceNumber(entity.getReferenceNumber())
+            .createdAt(entity.getCreatedAt() != null ? entity.getCreatedAt().toInstant(ZoneOffset.UTC) : null)
+            .build();
+    }
+
     @org.springframework.transaction.annotation.Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public AccountBalanceAsOfResponse getBalanceAsOf(String accountNumber, LocalDateTime asOf) {
         if (asOf == null) {
@@ -163,7 +208,6 @@ public class TransactionService {
             .reversedTransactionCount(transactionsAfterAsOf.size())
             .build();
     }
-
     public TransactionHistoryResponse getTransactionHistory(
         String accountNumber,
         LocalDateTime from,
@@ -213,7 +257,6 @@ public class TransactionService {
             .createdAt(entity.getCreatedAt())
             .build();
     }
-
     public StatementSummaryResponse getStatementSummary(
         String accountNumber,
         YearMonth month,
