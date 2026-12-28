@@ -50,6 +50,7 @@ Account holders and downstream reporting consumers need to export a bank account
   - Line terminator: CRLF (`\r\n`).
   - Null values serialize as empty string.
   - Any field containing a comma (`,`), double quote (`"`), carriage return (`\r`), or line feed (`\n`) is enclosed in double quotes (`"`), with embedded double quotes doubled (`""`).
+  - Free-text fields (`transactionId`, `referenceNumber`) starting with `=`, `+`, `-`, `@`, `\t`, or `\r` are prefixed with `'` to neutralize spreadsheet formula injection; numeric `amount` values are unaffected.
   - `amount` uses `BigDecimal.toPlainString()` (no scientific notation, sign preserved).
   - `createdAt` uses ISO-8601 UTC (`Instant.toString()`).
 

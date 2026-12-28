@@ -78,6 +78,25 @@ class StatementCsvSerializerTest {
     }
 
     @Test
+    void toCsv_neutralizesFormulaInjectionInTextFieldsWithoutAlteringNegativeAmounts() {
+        Instant ts = Instant.parse("2026-02-01T00:00:00Z");
+        StatementExportEntry entry = StatementExportEntry.builder()
+            .transactionId("+tx-1")
+            .transactionType(TransactionType.UTILITY_PAYMENT)
+            .amount(new BigDecimal("-42.00"))
+            .referenceNumber("=CMD|'/C calc'!A0")
+            .createdAt(ts)
+            .build();
+
+        String csv = StatementCsvSerializer.toCsv(List.of(entry));
+        String expected =
+            "transactionId,transactionType,amount,referenceNumber,createdAt\r\n" +
+            "'+tx-1,UTILITY_PAYMENT,-42.00,'=CMD|'/C calc'!A0,2026-02-01T00:00:00Z\r\n";
+
+        assertEquals(expected, csv);
+    }
+
+    @Test
     void toCsv_handlesNullFieldsGracefully() {
         StatementExportEntry entry = StatementExportEntry.builder().build();
         String csv = StatementCsvSerializer.toCsv(List.of(entry));

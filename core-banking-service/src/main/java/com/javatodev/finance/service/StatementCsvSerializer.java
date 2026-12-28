@@ -25,15 +25,26 @@ public final class StatementCsvSerializer {
         sb.append(HEADER).append(CRLF);
         if (entries != null) {
             for (StatementExportEntry entry : entries) {
-                sb.append(escape(entry.getTransactionId())).append(',')
+                sb.append(escapeText(entry.getTransactionId())).append(',')
                     .append(escape(entry.getTransactionType() != null ? entry.getTransactionType().name() : null)).append(',')
                     .append(escape(entry.getAmount() != null ? entry.getAmount().toPlainString() : null)).append(',')
-                    .append(escape(entry.getReferenceNumber())).append(',')
+                    .append(escapeText(entry.getReferenceNumber())).append(',')
                     .append(escape(entry.getCreatedAt() != null ? entry.getCreatedAt().toString() : null))
                     .append(CRLF);
             }
         }
         return sb.toString();
+    }
+
+    static String escapeText(String value) {
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+        char first = value.charAt(0);
+        String sanitized = (first == '=' || first == '+' || first == '-' || first == '@' || first == '\t' || first == '\r')
+            ? "'" + value
+            : value;
+        return escape(sanitized);
     }
 
     static String escape(String value) {
