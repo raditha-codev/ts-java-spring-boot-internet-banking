@@ -4,6 +4,7 @@ import com.javatodev.finance.exception.EntityNotFoundException;
 import com.javatodev.finance.exception.GlobalErrorCode;
 import com.javatodev.finance.exception.InsufficientFundsException;
 import com.javatodev.finance.exception.InvalidPeriodException;
+import com.javatodev.finance.exception.SimpleBankingGlobalException;
 import com.javatodev.finance.model.TransactionType;
 import com.javatodev.finance.model.dto.BankAccount;
 import com.javatodev.finance.model.dto.UtilityAccount;
@@ -11,6 +12,8 @@ import com.javatodev.finance.model.dto.request.FundTransferRequest;
 import com.javatodev.finance.model.dto.request.UtilityPaymentRequest;
 import com.javatodev.finance.model.dto.response.FundTransferResponse;
 import com.javatodev.finance.model.dto.response.StatementSummaryResponse;
+import com.javatodev.finance.model.dto.response.TransactionHistoryItem;
+import com.javatodev.finance.model.dto.response.TransactionHistoryResponse;
 import com.javatodev.finance.model.dto.response.TransactionTypeSummary;
 import com.javatodev.finance.model.dto.response.UtilityPaymentResponse;
 import com.javatodev.finance.model.entity.BankAccountEntity;
@@ -18,6 +21,9 @@ import com.javatodev.finance.model.entity.TransactionEntity;
 import com.javatodev.finance.repository.BankAccountRepository;
 import com.javatodev.finance.repository.TransactionRepository;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -117,6 +123,56 @@ public class TransactionService {
 
         return transactionId;
 
+    }
+
+    public TransactionHistoryResponse getTransactionHistory(
+        String accountNumber,
+        LocalDateTime from,
+        LocalDateTime to,
+        TransactionType type,
+        Pageable pageable
+    ) {
+        if (from != null && to != null && from.isAfter(to)) {
+            throw new SimpleBankingGlobalException(
+                GlobalErrorCode.INVALID_DATE_RANGE,
+                "Parameter 'from' must not be after 'to'"
+            );
+        }
+
+        bankAccountRepository.findByNumber(accountNumber)
+            .orElseThrow(EntityNotFoundException::new);
+
+        Pageable unsortedPageable = (pageable == null || pageable.isUnpaged())
+            ? PageRequest.of(0, 20)
+            : PageRequest.of(pageable.getPageNumber(), pageable.getPageSize());
+
+        Page<TransactionEntity> transactionPage = transactionRepository.findTransactionHistory(
+            accountNumber, from, to, type, unsortedPageable
+        );
+
+        List<TransactionHistoryItem> items = transactionPage.getContent().stream()
+            .map(this::toHistoryItem)
+            .toList();
+
+        return TransactionHistoryResponse.builder()
+            .accountNumber(accountNumber)
+            .transactions(items)
+            .page(transactionPage.getNumber())
+            .size(transactionPage.getSize())
+            .totalElements(transactionPage.getTotalElements())
+            .totalPages(transactionPage.getTotalPages())
+            .build();
+    }
+
+    private TransactionHistoryItem toHistoryItem(TransactionEntity entity) {
+        return TransactionHistoryItem.builder()
+            .id(entity.getId())
+            .transactionId(entity.getTransactionId())
+            .transactionType(entity.getTransactionType())
+            .amount(entity.getAmount())
+            .referenceNumber(entity.getReferenceNumber())
+            .createdAt(entity.getCreatedAt())
+            .build();
     }
 
     public StatementSummaryResponse getStatementSummary(
