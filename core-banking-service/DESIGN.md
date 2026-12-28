@@ -28,7 +28,7 @@
 
 1. Add `@NoArgsConstructor` and `@AllArgsConstructor` — previously `TransactionEntity` had only `@Builder`, which suppresses the JPA-required no-arg constructor and causes Hibernate instantiation failures on reads.
 2. Change `account` mapping from `@OneToOne(cascade = CascadeType.ALL)` to `@ManyToOne` (`@JoinColumn(name = "account_id", referencedColumnName = "id")`), matching `BankAccountEntity.user` and the non-unique `account_id` foreign key index on `banking_core_transaction` so an account can hold multiple transactions cleanly.
-3. Add `@Column(name = "created_at") private LocalDateTime createdAt;` with a `@PrePersist` hook that defaults `createdAt = LocalDateTime.now()` when null, and populate `.createdAt(LocalDateTime.now(ZoneOffset.UTC))` in `TransactionService` write paths (`utilPayment`, `internalFundTransfer`).
+3. Add `@Column(name = "created_at") private LocalDateTime createdAt;` with a `@PrePersist` hook that defaults `createdAt = LocalDateTime.now(ZoneOffset.UTC)` when null, and populate `.createdAt(LocalDateTime.now(ZoneOffset.UTC))` in `TransactionService` write paths (`utilPayment`, `internalFundTransfer`), keeping all stored timestamps, default statement summary periods (`YearMonth.now(ZoneOffset.UTC)`), and UTC statement exports consistent across server timezones.
 
 ---
 

@@ -234,7 +234,7 @@ public class TransactionService {
             return new LocalDateTime[] {from, to};
         }
 
-        YearMonth targetMonth = hasMonth ? month : YearMonth.now();
+        YearMonth targetMonth = hasMonth ? month : YearMonth.now(ZoneOffset.UTC);
         LocalDateTime start = targetMonth.atDay(1).atStartOfDay();
         LocalDateTime end = targetMonth.atEndOfMonth().atTime(23, 59, 59, 999_999_000);
         return new LocalDateTime[] {start, end};
