@@ -17,6 +17,7 @@ import com.javatodev.finance.repository.BankAccountRepository;
 import com.javatodev.finance.repository.TransactionRepository;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -120,6 +121,7 @@ public class TransactionService {
 
     }
 
+    @org.springframework.transaction.annotation.Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public AccountBalanceAsOfResponse getBalanceAsOf(String accountNumber, LocalDateTime asOf) {
         if (asOf == null) {
             throw new IllegalArgumentException("asOf timestamp must not be null");

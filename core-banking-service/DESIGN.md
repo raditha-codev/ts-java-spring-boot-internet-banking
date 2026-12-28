@@ -57,7 +57,7 @@ List<TransactionEntity> findByAccountNumberAndCreatedAtAfterOrderByCreatedAtDesc
 
 ## 6. Service (`TransactionService`)
 
-Add `getBalanceAsOf(String accountNumber, LocalDateTime asOf)` on `TransactionService`:
+Add `getBalanceAsOf(String accountNumber, LocalDateTime asOf)` on `TransactionService`, annotated with `@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)` so the account balance lookup and post-`asOf` transaction query read from a consistent database snapshot:
 
 1. Validate `asOf != null` (throw `IllegalArgumentException` if null).
 2. Look up the account via `bankAccountRepository.findByNumber(accountNumber).orElseThrow(EntityNotFoundException::new)`.

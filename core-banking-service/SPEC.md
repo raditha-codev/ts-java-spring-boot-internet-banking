@@ -11,7 +11,7 @@ Core banking consumers, statements, and reconciliation workflows need to query a
 - **Path Parameter:**
   - `account_number` (string, required): The bank account number (`BankAccountEntity.number`).
 - **Query Parameter:**
-  - `asOf` (ISO-8601 date-time, required, e.g. `2026-01-15T12:00:00`): Point-in-time cutoff timestamp (inclusive).
+  - `asOf` (ISO-8601 date-time, required, e.g. `2026-01-15T12:00:00`, `2026-01-15T12:00:00Z`, or `2026-01-15T17:30:00+05:30`): Point-in-time cutoff timestamp (inclusive); timestamps with UTC offsets are normalized to UTC before comparison.
 - **Success Response (`200 OK`, `AccountBalanceAsOfResponse`):**
   ```json
   {
