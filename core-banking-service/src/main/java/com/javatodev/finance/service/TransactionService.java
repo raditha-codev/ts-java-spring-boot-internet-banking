@@ -3,6 +3,7 @@ package com.javatodev.finance.service;
 import com.javatodev.finance.exception.EntityNotFoundException;
 import com.javatodev.finance.exception.GlobalErrorCode;
 import com.javatodev.finance.exception.InsufficientFundsException;
+import com.javatodev.finance.exception.InvalidPeriodException;
 import com.javatodev.finance.model.TransactionType;
 import com.javatodev.finance.model.dto.BankAccount;
 import com.javatodev.finance.model.dto.UtilityAccount;
@@ -10,6 +11,8 @@ import com.javatodev.finance.model.dto.request.FundTransferRequest;
 import com.javatodev.finance.model.dto.request.UtilityPaymentRequest;
 import com.javatodev.finance.model.dto.response.AccountBalanceAsOfResponse;
 import com.javatodev.finance.model.dto.response.FundTransferResponse;
+import com.javatodev.finance.model.dto.response.StatementSummaryResponse;
+import com.javatodev.finance.model.dto.response.TransactionTypeSummary;
 import com.javatodev.finance.model.dto.response.UtilityPaymentResponse;
 import com.javatodev.finance.model.entity.BankAccountEntity;
 import com.javatodev.finance.model.entity.TransactionEntity;
@@ -20,10 +23,16 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 
 import java.math.BigDecimal;
-import java.time.Instant;
+import java.math.RoundingMode;
+import java.time.LocalDateTime;
+import java.time.YearMonth;
+import java.time.ZoneOffset;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
@@ -73,7 +82,7 @@ public class TransactionService {
             .transactionId(transactionId)
             .referenceNumber(utilityPaymentRequest.getReferenceNumber())
             .amount(utilityPaymentRequest.getAmount().negate())
-            .createdAt(Instant.now()).build());
+            .createdAt(LocalDateTime.now(ZoneOffset.UTC)).build());
 
         return UtilityPaymentResponse.builder().message("Utility payment successfully completed")
             .transactionId(transactionId).build();
@@ -89,7 +98,7 @@ public class TransactionService {
     public String internalFundTransfer(BankAccount fromBankAccount, BankAccount toBankAccount, BigDecimal amount) {
 
         String transactionId = UUID.randomUUID().toString();
-        Instant transactionTime = Instant.now();
+        LocalDateTime transactionTime = LocalDateTime.now(ZoneOffset.UTC);
 
         BankAccountEntity fromBankAccountEntity = bankAccountRepository.findByNumber(fromBankAccount.getNumber()).orElseThrow(EntityNotFoundException::new);
         BankAccountEntity toBankAccountEntity = bankAccountRepository.findByNumber(toBankAccount.getNumber()).orElseThrow(EntityNotFoundException::new);
@@ -121,7 +130,7 @@ public class TransactionService {
     }
 
     @org.springframework.transaction.annotation.Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public AccountBalanceAsOfResponse getBalanceAsOf(String accountNumber, Instant asOf) {
+    public AccountBalanceAsOfResponse getBalanceAsOf(String accountNumber, LocalDateTime asOf) {
         if (asOf == null) {
             throw new IllegalArgumentException("asOf timestamp must not be null");
         }
@@ -147,6 +156,105 @@ public class TransactionService {
             .currentBalance(currentBalance)
             .reversedTransactionCount(transactionsAfterAsOf.size())
             .build();
+    }
+
+    public StatementSummaryResponse getStatementSummary(
+        String accountNumber,
+        YearMonth month,
+        LocalDateTime from,
+        LocalDateTime to
+    ) {
+        LocalDateTime[] period = resolvePeriod(month, from, to);
+        LocalDateTime periodStart = period[0];
+        LocalDateTime periodEnd = period[1];
+
+        accountService.readBankAccount(accountNumber);
+
+        List<TransactionEntity> transactions = transactionRepository
+            .findByAccountNumberAndCreatedAtBetweenOrderByCreatedAtDesc(accountNumber, periodStart, periodEnd);
+
+        Map<TransactionType, List<TransactionEntity>> grouped = transactions.stream()
+            .filter(tx -> tx.getTransactionType() != null)
+            .collect(Collectors.groupingBy(TransactionEntity::getTransactionType));
+
+        List<TransactionTypeSummary> totalsByType = grouped.entrySet().stream()
+            .sorted(Comparator.comparing(entry -> entry.getKey().name()))
+            .map(entry -> buildTypeSummary(entry.getKey(), entry.getValue()))
+            .toList();
+
+        BigDecimal totalCredits = totalsByType.stream()
+            .map(TransactionTypeSummary::getTotalCredits)
+            .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal totalDebits = totalsByType.stream()
+            .map(TransactionTypeSummary::getTotalDebits)
+            .reduce(BigDecimal.ZERO, BigDecimal::add);
+        long totalCount = totalsByType.stream()
+            .mapToLong(TransactionTypeSummary::getTransactionCount)
+            .sum();
+
+        return StatementSummaryResponse.builder()
+            .accountNumber(accountNumber)
+            .periodStart(periodStart)
+            .periodEnd(periodEnd)
+            .totalTransactionCount(totalCount)
+            .totalCredits(scaleMoney(totalCredits))
+            .totalDebits(scaleMoney(totalDebits))
+            .netAmount(scaleMoney(totalCredits.subtract(totalDebits)))
+            .totalsByType(totalsByType)
+            .build();
+    }
+
+    private LocalDateTime[] resolvePeriod(YearMonth month, LocalDateTime from, LocalDateTime to) {
+        boolean hasMonth = month != null;
+        boolean hasFrom = from != null;
+        boolean hasTo = to != null;
+
+        if (hasMonth && (hasFrom || hasTo)) {
+            throw new InvalidPeriodException("Specify either 'month' or 'from' and 'to', not both.");
+        }
+        if (hasFrom != hasTo) {
+            throw new InvalidPeriodException("Both 'from' and 'to' must be provided together.");
+        }
+        if (hasFrom) {
+            if (from.isAfter(to)) {
+                throw new InvalidPeriodException("'from' must not be after 'to'.");
+            }
+            return new LocalDateTime[] {from, to};
+        }
+
+        YearMonth targetMonth = hasMonth ? month : YearMonth.now();
+        LocalDateTime start = targetMonth.atDay(1).atStartOfDay();
+        LocalDateTime end = targetMonth.atEndOfMonth().atTime(23, 59, 59, 999_999_000);
+        return new LocalDateTime[] {start, end};
+    }
+
+    private TransactionTypeSummary buildTypeSummary(TransactionType type, List<TransactionEntity> entities) {
+        BigDecimal credits = BigDecimal.ZERO;
+        BigDecimal debits = BigDecimal.ZERO;
+
+        for (TransactionEntity entity : entities) {
+            BigDecimal amount = entity.getAmount() != null ? entity.getAmount() : BigDecimal.ZERO;
+            if (amount.signum() > 0) {
+                credits = credits.add(amount);
+            } else if (amount.signum() < 0) {
+                debits = debits.add(amount.abs());
+            }
+        }
+
+        BigDecimal scaledCredits = scaleMoney(credits);
+        BigDecimal scaledDebits = scaleMoney(debits);
+
+        return TransactionTypeSummary.builder()
+            .transactionType(type)
+            .transactionCount(entities.size())
+            .totalCredits(scaledCredits)
+            .totalDebits(scaledDebits)
+            .netAmount(scaleMoney(scaledCredits.subtract(scaledDebits)))
+            .build();
+    }
+
+    private BigDecimal scaleMoney(BigDecimal value) {
+        return value.setScale(2, RoundingMode.HALF_UP);
     }
 
 }

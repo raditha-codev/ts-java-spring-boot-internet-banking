@@ -3,6 +3,7 @@ package com.javatodev.finance.service;
 import com.javatodev.finance.exception.EntityNotFoundException;
 import com.javatodev.finance.exception.GlobalErrorCode;
 import com.javatodev.finance.exception.InsufficientFundsException;
+import com.javatodev.finance.exception.InvalidPeriodException;
 import com.javatodev.finance.model.TransactionType;
 import com.javatodev.finance.model.dto.BankAccount;
 import com.javatodev.finance.model.dto.UtilityAccount;
@@ -10,6 +11,8 @@ import com.javatodev.finance.model.dto.request.FundTransferRequest;
 import com.javatodev.finance.model.dto.request.UtilityPaymentRequest;
 import com.javatodev.finance.model.dto.response.AccountBalanceAsOfResponse;
 import com.javatodev.finance.model.dto.response.FundTransferResponse;
+import com.javatodev.finance.model.dto.response.StatementSummaryResponse;
+import com.javatodev.finance.model.dto.response.TransactionTypeSummary;
 import com.javatodev.finance.model.dto.response.UtilityPaymentResponse;
 import com.javatodev.finance.model.entity.BankAccountEntity;
 import com.javatodev.finance.model.entity.TransactionEntity;
@@ -19,7 +22,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import java.math.BigDecimal;
-import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
@@ -188,10 +192,9 @@ class TransactionServiceTest {
             transactionService.fundTransfer(new FundTransferRequest("A1", "A2", BigDecimal.valueOf(100)));
         });
     }
-
     @Test
     void getBalanceAsOf_reversesMixedTransactionsAfterAsOf() {
-        Instant asOf = Instant.parse("2026-01-15T12:00:00Z");
+        LocalDateTime asOf = LocalDateTime.of(2026, 1, 15, 12, 0, 0);
         BankAccountEntity account = new BankAccountEntity();
         account.setNumber("100015003000");
         account.setActualBalance(new BigDecimal("100250.00"));
@@ -200,14 +203,14 @@ class TransactionServiceTest {
             .id(3L)
             .amount(new BigDecimal("-50.00"))
             .transactionType(TransactionType.UTILITY_PAYMENT)
-            .createdAt(Instant.parse("2026-01-20T15:00:00Z"))
+            .createdAt(LocalDateTime.of(2026, 1, 20, 15, 0, 0))
             .account(account)
             .build();
         TransactionEntity laterCredit = TransactionEntity.builder()
             .id(2L)
             .amount(new BigDecimal("500.00"))
             .transactionType(TransactionType.FUND_TRANSFER)
-            .createdAt(Instant.parse("2026-01-16T09:30:00Z"))
+            .createdAt(LocalDateTime.of(2026, 1, 16, 9, 30, 0))
             .account(account)
             .build();
 
@@ -226,7 +229,7 @@ class TransactionServiceTest {
 
     @Test
     void getBalanceAsOf_noTransactionsAfterAsOf_returnsCurrentBalance() {
-        Instant asOf = Instant.parse("2026-01-25T00:00:00Z");
+        LocalDateTime asOf = LocalDateTime.of(2026, 1, 25, 0, 0, 0);
         BankAccountEntity account = new BankAccountEntity();
         account.setNumber("100015003000");
         account.setActualBalance(new BigDecimal("100250.00"));
@@ -244,15 +247,15 @@ class TransactionServiceTest {
 
     @Test
     void getBalanceAsOf_beforeAllHistory_recoversOpeningBalance() {
-        Instant asOf = Instant.parse("2026-01-01T00:00:00Z");
+        LocalDateTime asOf = LocalDateTime.of(2026, 1, 1, 0, 0, 0);
         BankAccountEntity account = new BankAccountEntity();
         account.setNumber("100015003000");
         account.setActualBalance(new BigDecimal("100250.00"));
 
         List<TransactionEntity> allTransactions = List.of(
-            TransactionEntity.builder().id(3L).amount(new BigDecimal("-50.00")).createdAt(Instant.parse("2026-01-20T15:00:00Z")).account(account).build(),
-            TransactionEntity.builder().id(2L).amount(new BigDecimal("500.00")).createdAt(Instant.parse("2026-01-15T12:00:00Z")).account(account).build(),
-            TransactionEntity.builder().id(1L).amount(new BigDecimal("-200.00")).createdAt(Instant.parse("2026-01-10T10:00:00Z")).account(account).build()
+            TransactionEntity.builder().id(3L).amount(new BigDecimal("-50.00")).createdAt(LocalDateTime.of(2026, 1, 20, 15, 0)).account(account).build(),
+            TransactionEntity.builder().id(2L).amount(new BigDecimal("500.00")).createdAt(LocalDateTime.of(2026, 1, 15, 12, 0)).account(account).build(),
+            TransactionEntity.builder().id(1L).amount(new BigDecimal("-200.00")).createdAt(LocalDateTime.of(2026, 1, 10, 10, 0)).account(account).build()
         );
 
         when(bankAccountRepository.findByNumber("100015003000")).thenReturn(Optional.of(account));
@@ -267,7 +270,7 @@ class TransactionServiceTest {
 
     @Test
     void getBalanceAsOf_unknownAccount_throwsEntityNotFoundException() {
-        Instant asOf = Instant.parse("2026-01-15T12:00:00Z");
+        LocalDateTime asOf = LocalDateTime.of(2026, 1, 15, 12, 0, 0);
         when(bankAccountRepository.findByNumber("UNKNOWN")).thenReturn(Optional.empty());
 
         assertThrows(EntityNotFoundException.class, () -> transactionService.getBalanceAsOf("UNKNOWN", asOf));
@@ -278,6 +281,162 @@ class TransactionServiceTest {
     void getBalanceAsOf_nullAsOf_throwsIllegalArgumentException() {
         assertThrows(IllegalArgumentException.class, () -> transactionService.getBalanceAsOf("100015003000", null));
         verifyNoInteractions(bankAccountRepository, transactionRepository);
+    }
+
+    @Test
+    void getStatementSummary_aggregatesCreditsDebitsAndCountsByTypeInDeterministicOrder() {
+        BankAccount account = new BankAccount();
+        account.setNumber("A1");
+        when(accountService.readBankAccount("A1")).thenReturn(account);
+
+        LocalDateTime expectedStart = LocalDateTime.of(2026, 3, 1, 0, 0, 0);
+        LocalDateTime expectedEnd = LocalDateTime.of(2026, 3, 31, 23, 59, 59, 999_999_000);
+
+        List<TransactionEntity> rows = List.of(
+            TransactionEntity.builder()
+                .transactionType(TransactionType.UTILITY_PAYMENT)
+                .amount(new BigDecimal("-50.50"))
+                .createdAt(LocalDateTime.of(2026, 3, 20, 14, 0))
+                .build(),
+            TransactionEntity.builder()
+                .transactionType(TransactionType.FUND_TRANSFER)
+                .amount(new BigDecimal("-125.00"))
+                .createdAt(LocalDateTime.of(2026, 3, 15, 12, 0))
+                .build(),
+            TransactionEntity.builder()
+                .transactionType(TransactionType.FUND_TRANSFER)
+                .amount(new BigDecimal("500.00"))
+                .createdAt(LocalDateTime.of(2026, 3, 1, 0, 0))
+                .build()
+        );
+        when(transactionRepository.findByAccountNumberAndCreatedAtBetweenOrderByCreatedAtDesc("A1", expectedStart, expectedEnd))
+            .thenReturn(rows);
+
+        StatementSummaryResponse summary = transactionService.getStatementSummary("A1", YearMonth.of(2026, 3), null, null);
+
+        assertEquals("A1", summary.getAccountNumber());
+        assertEquals(expectedStart, summary.getPeriodStart());
+        assertEquals(expectedEnd, summary.getPeriodEnd());
+        assertEquals(3, summary.getTotalTransactionCount());
+        assertEquals(new BigDecimal("500.00"), summary.getTotalCredits());
+        assertEquals(new BigDecimal("175.50"), summary.getTotalDebits());
+        assertEquals(new BigDecimal("324.50"), summary.getNetAmount());
+
+        assertEquals(2, summary.getTotalsByType().size());
+        TransactionTypeSummary first = summary.getTotalsByType().get(0);
+        assertEquals(TransactionType.FUND_TRANSFER, first.getTransactionType());
+        assertEquals(2, first.getTransactionCount());
+        assertEquals(new BigDecimal("500.00"), first.getTotalCredits());
+        assertEquals(new BigDecimal("125.00"), first.getTotalDebits());
+        assertEquals(new BigDecimal("375.00"), first.getNetAmount());
+
+        TransactionTypeSummary second = summary.getTotalsByType().get(1);
+        assertEquals(TransactionType.UTILITY_PAYMENT, second.getTransactionType());
+        assertEquals(1, second.getTransactionCount());
+        assertEquals(new BigDecimal("0.00"), second.getTotalCredits());
+        assertEquals(new BigDecimal("50.50"), second.getTotalDebits());
+        assertEquals(new BigDecimal("-50.50"), second.getNetAmount());
+    }
+
+    @Test
+    void getStatementSummary_emptyPeriod_returnsZerosAndEmptyBreakdown() {
+        BankAccount account = new BankAccount();
+        account.setNumber("A1");
+        when(accountService.readBankAccount("A1")).thenReturn(account);
+        when(transactionRepository.findByAccountNumberAndCreatedAtBetweenOrderByCreatedAtDesc(eq("A1"), any(), any()))
+            .thenReturn(Collections.emptyList());
+
+        StatementSummaryResponse summary = transactionService.getStatementSummary("A1", YearMonth.of(2026, 1), null, null);
+
+        assertEquals(0, summary.getTotalTransactionCount());
+        assertEquals(new BigDecimal("0.00"), summary.getTotalCredits());
+        assertEquals(new BigDecimal("0.00"), summary.getTotalDebits());
+        assertEquals(new BigDecimal("0.00"), summary.getNetAmount());
+        assertTrue(summary.getTotalsByType().isEmpty());
+    }
+
+    @Test
+    void getStatementSummary_netNegativePeriod_preservesPositiveDebitMagnitudeAndNegativeNet() {
+        BankAccount account = new BankAccount();
+        account.setNumber("A1");
+        when(accountService.readBankAccount("A1")).thenReturn(account);
+        when(transactionRepository.findByAccountNumberAndCreatedAtBetweenOrderByCreatedAtDesc(eq("A1"), any(), any()))
+            .thenReturn(List.of(
+                TransactionEntity.builder().transactionType(TransactionType.UTILITY_PAYMENT).amount(new BigDecimal("-80.25")).build(),
+                TransactionEntity.builder().transactionType(TransactionType.UTILITY_PAYMENT).amount(new BigDecimal("-19.75")).build()
+            ));
+
+        StatementSummaryResponse summary = transactionService.getStatementSummary("A1", YearMonth.of(2026, 4), null, null);
+
+        assertEquals(2, summary.getTotalTransactionCount());
+        assertEquals(new BigDecimal("0.00"), summary.getTotalCredits());
+        assertEquals(new BigDecimal("100.00"), summary.getTotalDebits());
+        assertEquals(new BigDecimal("-100.00"), summary.getNetAmount());
+    }
+
+    @Test
+    void getStatementSummary_leapYearMonth_resolvesInclusiveFebruary29End() {
+        BankAccount account = new BankAccount();
+        account.setNumber("A1");
+        when(accountService.readBankAccount("A1")).thenReturn(account);
+        when(transactionRepository.findByAccountNumberAndCreatedAtBetweenOrderByCreatedAtDesc(eq("A1"), any(), any()))
+            .thenReturn(Collections.emptyList());
+
+        StatementSummaryResponse summary = transactionService.getStatementSummary("A1", YearMonth.of(2024, 2), null, null);
+
+        assertEquals(LocalDateTime.of(2024, 2, 1, 0, 0, 0), summary.getPeriodStart());
+        assertEquals(LocalDateTime.of(2024, 2, 29, 23, 59, 59, 999_999_000), summary.getPeriodEnd());
+    }
+
+    @Test
+    void getStatementSummary_explicitFromTo_passesExactInclusiveBounds() {
+        BankAccount account = new BankAccount();
+        account.setNumber("A1");
+        when(accountService.readBankAccount("A1")).thenReturn(account);
+        LocalDateTime instant = LocalDateTime.of(2026, 3, 15, 10, 0, 0);
+        when(transactionRepository.findByAccountNumberAndCreatedAtBetweenOrderByCreatedAtDesc("A1", instant, instant))
+            .thenReturn(List.of(
+                TransactionEntity.builder().transactionType(TransactionType.FUND_TRANSFER).amount(new BigDecimal("42.00")).createdAt(instant).build()
+            ));
+
+        StatementSummaryResponse summary = transactionService.getStatementSummary("A1", null, instant, instant);
+
+        assertEquals(instant, summary.getPeriodStart());
+        assertEquals(instant, summary.getPeriodEnd());
+        assertEquals(1, summary.getTotalTransactionCount());
+        assertEquals(new BigDecimal("42.00"), summary.getTotalCredits());
+    }
+
+    @Test
+    void getStatementSummary_unknownAccount_throwsEntityNotFoundException() {
+        when(accountService.readBankAccount("UNKNOWN")).thenThrow(new EntityNotFoundException());
+
+        assertThrows(EntityNotFoundException.class, () ->
+            transactionService.getStatementSummary("UNKNOWN", YearMonth.of(2026, 3), null, null)
+        );
+        verifyNoInteractions(transactionRepository);
+    }
+
+    @Test
+    void getStatementSummary_invalidPeriodCombinations_throwInvalidPeriodException() {
+        LocalDateTime t1 = LocalDateTime.of(2026, 3, 10, 0, 0);
+        LocalDateTime t2 = LocalDateTime.of(2026, 3, 5, 0, 0);
+
+        InvalidPeriodException reversed = assertThrows(InvalidPeriodException.class, () ->
+            transactionService.getStatementSummary("A1", null, t1, t2)
+        );
+        assertEquals(GlobalErrorCode.INVALID_PERIOD, reversed.getCode());
+
+        assertThrows(InvalidPeriodException.class, () ->
+            transactionService.getStatementSummary("A1", null, t1, null)
+        );
+        assertThrows(InvalidPeriodException.class, () ->
+            transactionService.getStatementSummary("A1", null, null, t2)
+        );
+        assertThrows(InvalidPeriodException.class, () ->
+            transactionService.getStatementSummary("A1", YearMonth.of(2026, 3), t2, t1)
+        );
+        verifyNoInteractions(accountService, transactionRepository);
     }
 }
 

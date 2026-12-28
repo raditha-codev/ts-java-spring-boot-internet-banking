@@ -3,11 +3,13 @@ package com.javatodev.finance.controller;
 import com.javatodev.finance.exception.GlobalErrorCode;
 import com.javatodev.finance.exception.SimpleBankingGlobalException;
 import com.javatodev.finance.model.dto.response.AccountBalanceAsOfResponse;
+import com.javatodev.finance.model.dto.response.StatementSummaryResponse;
 import com.javatodev.finance.service.AccountService;
 import com.javatodev.finance.service.TransactionService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -15,9 +17,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
+import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 
@@ -57,17 +59,32 @@ public class AccountController {
         @PathVariable("account_number") String accountNumber,
         @RequestParam("asOf") String asOf
     ) {
-        Instant asOfUtc = parseAsOfUtc(asOf);
+        LocalDateTime asOfUtc = parseAsOfUtc(asOf);
         log.info("Reading balance for account {} as of {} (UTC)", accountNumber, asOfUtc);
         return ResponseEntity.ok(transactionService.getBalanceAsOf(accountNumber, asOfUtc));
     }
 
-    private Instant parseAsOfUtc(String asOf) {
+    @Operation(
+        summary = "Get Monthly Statement Summary",
+        description = "Retrieve transaction totals and counts grouped by transaction type for an account over a calendar month or inclusive date-time period"
+    )
+    @GetMapping("/{accountNumber}/statement/summary")
+    public ResponseEntity<StatementSummaryResponse> getStatementSummary(
+        @PathVariable("accountNumber") String accountNumber,
+        @RequestParam(value = "month", required = false) @DateTimeFormat(pattern = "yyyy-MM") YearMonth month,
+        @RequestParam(value = "from", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
+        @RequestParam(value = "to", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to
+    ) {
+        log.info("Reading statement summary for account {} (month={}, from={}, to={})", accountNumber, month, from, to);
+        return ResponseEntity.ok(transactionService.getStatementSummary(accountNumber, month, from, to));
+    }
+
+    private LocalDateTime parseAsOfUtc(String asOf) {
         try {
-            return OffsetDateTime.parse(asOf).toInstant();
+            return OffsetDateTime.parse(asOf).withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime();
         } catch (DateTimeParseException ignored) {
             try {
-                return LocalDateTime.parse(asOf).toInstant(ZoneOffset.UTC);
+                return LocalDateTime.parse(asOf);
             } catch (DateTimeParseException ex) {
                 throw new SimpleBankingGlobalException(
                     GlobalErrorCode.INVALID_REQUEST,

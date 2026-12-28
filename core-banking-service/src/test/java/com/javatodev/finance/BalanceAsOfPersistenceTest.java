@@ -17,8 +17,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.math.BigDecimal;
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -31,9 +30,9 @@ class BalanceAsOfPersistenceTest {
     private static final String ACCOUNT_A = "100015003003";
     private static final String ACCOUNT_B = "100015003004";
 
-    private static final Instant T1 = Instant.parse("2026-01-10T10:00:00Z");
-    private static final Instant T2 = Instant.parse("2026-01-15T12:00:00Z");
-    private static final Instant T3 = Instant.parse("2026-01-20T15:30:00Z");
+    private static final LocalDateTime T1 = LocalDateTime.of(2026, 1, 10, 10, 0, 0);
+    private static final LocalDateTime T2 = LocalDateTime.of(2026, 1, 15, 12, 0, 0);
+    private static final LocalDateTime T3 = LocalDateTime.of(2026, 1, 20, 15, 30, 0);
 
     @Autowired
     private BankAccountRepository bankAccountRepository;
@@ -101,7 +100,7 @@ class BalanceAsOfPersistenceTest {
         TransactionType type,
         String referenceNumber,
         String transactionId,
-        Instant createdAt
+        LocalDateTime createdAt
     ) {
         TransactionEntity saved = transactionRepository.save(TransactionEntity.builder()
             .account(account)
@@ -135,7 +134,7 @@ class BalanceAsOfPersistenceTest {
 
     @Test
     void balanceAsOf_justBeforeBoundary_excludesBoundaryTransaction() {
-        Instant justBeforeT2 = T2.minusSeconds(1);
+        LocalDateTime justBeforeT2 = T2.minusSeconds(1);
 
         ResponseEntity<AccountBalanceAsOfResponse> response = restTemplate.getForEntity(
             "/api/v1/account/{accountNumber}/balance?asOf={asOf}",
@@ -153,7 +152,7 @@ class BalanceAsOfPersistenceTest {
 
     @Test
     void balanceAsOf_beforeAllHistory_recoversSeededOpeningBalance() {
-        Instant beforeAll = T1.minus(1, ChronoUnit.DAYS);
+        LocalDateTime beforeAll = T1.minusDays(1);
 
         ResponseEntity<AccountBalanceAsOfResponse> response = restTemplate.getForEntity(
             "/api/v1/account/{accountNumber}/balance?asOf={asOf}",
@@ -170,7 +169,7 @@ class BalanceAsOfPersistenceTest {
 
     @Test
     void balanceAsOf_afterAllTransactions_returnsCurrentBalance() {
-        Instant afterAll = T3.plus(1, ChronoUnit.DAYS);
+        LocalDateTime afterAll = T3.plusDays(1);
 
         ResponseEntity<AccountBalanceAsOfResponse> response = restTemplate.getForEntity(
             "/api/v1/account/{accountNumber}/balance?asOf={asOf}",
@@ -235,7 +234,7 @@ class BalanceAsOfPersistenceTest {
         );
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
-        assertThat(response.getBody()).contains("BANKING-CORE-SERVICE-1002");
+        assertThat(response.getBody()).contains("BANKING-CORE-SERVICE-1003");
         assertThat(response.getBody()).doesNotContain("<script>");
     }
 
