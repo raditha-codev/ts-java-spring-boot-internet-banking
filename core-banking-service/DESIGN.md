@@ -5,7 +5,7 @@
 Existing table `banking_core_transaction` (`V1.0.20210429210839__create_transaction_table.sql`) has no timestamp column. Following the repo's additive Flyway convention (`V1.0.<timestamp>__<description>.sql`), we add:
 
 - `src/main/resources/db/migration/V1.0.20261228100000__add_created_at_to_transaction_table.sql`
-  - Adds `created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP` to `banking_core_transaction`.
+  - Adds `created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)` to `banking_core_transaction` (microsecond precision so fractional-second timestamps and boundaries are preserved in MySQL and H2).
   - Adds composite index `idx_transaction_account_created_at (account_id, created_at)` to support per-account date-range and most-recent-first queries.
   - Existing applied migrations are left untouched.
 
