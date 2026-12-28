@@ -3,12 +3,15 @@ package com.javatodev.finance.service;
 import com.javatodev.finance.exception.EntityNotFoundException;
 import com.javatodev.finance.exception.GlobalErrorCode;
 import com.javatodev.finance.exception.InsufficientFundsException;
+import com.javatodev.finance.exception.InvalidStatementRequestException;
 import com.javatodev.finance.model.TransactionType;
 import com.javatodev.finance.model.dto.BankAccount;
 import com.javatodev.finance.model.dto.UtilityAccount;
 import com.javatodev.finance.model.dto.request.FundTransferRequest;
 import com.javatodev.finance.model.dto.request.UtilityPaymentRequest;
 import com.javatodev.finance.model.dto.response.FundTransferResponse;
+import com.javatodev.finance.model.dto.response.StatementExportEntry;
+import com.javatodev.finance.model.dto.response.StatementExportResponse;
 import com.javatodev.finance.model.dto.response.UtilityPaymentResponse;
 import com.javatodev.finance.model.entity.BankAccountEntity;
 import com.javatodev.finance.model.entity.TransactionEntity;
@@ -18,6 +21,8 @@ import com.javatodev.finance.repository.TransactionRepository;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 import jakarta.transaction.Transactional;
@@ -67,7 +72,8 @@ public class TransactionService {
             .account(fromAccount)
             .transactionId(transactionId)
             .referenceNumber(utilityPaymentRequest.getReferenceNumber())
-            .amount(utilityPaymentRequest.getAmount().negate()).build());
+            .amount(utilityPaymentRequest.getAmount().negate())
+            .createdAt(Instant.now()).build());
 
         return UtilityPaymentResponse.builder().message("Utility payment successfully completed")
             .transactionId(transactionId).build();
@@ -91,10 +97,13 @@ public class TransactionService {
         fromBankAccountEntity.setAvailableBalance(fromBankAccountEntity.getActualBalance().subtract(amount));
         bankAccountRepository.save(fromBankAccountEntity);
 
+        Instant now = Instant.now();
+
         transactionRepository.save(TransactionEntity.builder().transactionType(TransactionType.FUND_TRANSFER)
             .referenceNumber(toBankAccountEntity.getNumber())
             .transactionId(transactionId)
-            .account(fromBankAccountEntity).amount(amount.negate()).build());
+            .account(fromBankAccountEntity).amount(amount.negate())
+            .createdAt(now).build());
 
         toBankAccountEntity.setActualBalance(toBankAccountEntity.getActualBalance().add(amount));
         toBankAccountEntity.setAvailableBalance(toBankAccountEntity.getActualBalance().add(amount));
@@ -103,10 +112,49 @@ public class TransactionService {
         transactionRepository.save(TransactionEntity.builder().transactionType(TransactionType.FUND_TRANSFER)
             .referenceNumber(toBankAccountEntity.getNumber())
             .transactionId(transactionId)
-            .account(toBankAccountEntity).amount(amount).build());
+            .account(toBankAccountEntity).amount(amount)
+            .createdAt(now).build());
 
         return transactionId;
 
+    }
+
+    public StatementExportResponse exportStatement(String accountNumber, Instant from, Instant to) {
+        if (from != null && to != null && from.isAfter(to)) {
+            throw new InvalidStatementRequestException("Query parameter 'from' must not be after 'to'.");
+        }
+
+        bankAccountRepository.findByNumber(accountNumber)
+            .orElseThrow(() -> new EntityNotFoundException("Bank account not found: " + accountNumber));
+
+        List<StatementExportEntry> entries = transactionRepository
+            .findStatementTransactions(accountNumber, from, to)
+            .stream()
+            .map(this::toExportEntry)
+            .toList();
+
+        return StatementExportResponse.builder()
+            .accountNumber(accountNumber)
+            .from(from)
+            .to(to)
+            .exportedAt(Instant.now())
+            .totalTransactions(entries.size())
+            .entries(entries)
+            .build();
+    }
+
+    public String exportStatementCsv(String accountNumber, Instant from, Instant to) {
+        return StatementCsvSerializer.toCsv(exportStatement(accountNumber, from, to));
+    }
+
+    private StatementExportEntry toExportEntry(TransactionEntity entity) {
+        return StatementExportEntry.builder()
+            .transactionId(entity.getTransactionId())
+            .transactionType(entity.getTransactionType())
+            .amount(entity.getAmount())
+            .referenceNumber(entity.getReferenceNumber())
+            .createdAt(entity.getCreatedAt())
+            .build();
     }
 
 }

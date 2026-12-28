@@ -1,14 +1,27 @@
 package com.javatodev.finance.controller;
 
+import com.javatodev.finance.model.StatementExportFormat;
+import com.javatodev.finance.model.dto.response.StatementExportResponse;
 import com.javatodev.finance.service.AccountService;
+import com.javatodev.finance.service.StatementCsvSerializer;
+import com.javatodev.finance.service.TransactionService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -20,7 +33,10 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 public class AccountController {
 
+    private static final MediaType TEXT_CSV_UTF8 = new MediaType("text", "csv", StandardCharsets.UTF_8);
+
     private final AccountService accountService;
+    private final TransactionService transactionService;
 
     @Operation(summary = "Get Bank Account by Account Number", description = "Retrieve bank account details by account number")
     @GetMapping("/bank-account/{account_number}")
@@ -34,6 +50,37 @@ public class AccountController {
     public ResponseEntity getUtilityAccount(@PathVariable("account_name") String providerName) {
         log.info("Reading utitlity account by ID {}", providerName);
         return ResponseEntity.ok(accountService.readUtilityAccount(providerName));
+    }
+
+    @Operation(
+        summary = "Export Account Statement",
+        description = "Export an account's transaction history as JSON or RFC 4180 CSV, ordered most-recent-first with inclusive from/to UTC bounds"
+    )
+    @GetMapping("/{accountNumber}/statement/export")
+    public ResponseEntity<?> exportStatement(
+        @PathVariable("accountNumber") String accountNumber,
+        @RequestParam(value = "from", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
+        @RequestParam(value = "to", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to,
+        @RequestParam(value = "format", required = false) String format,
+        @RequestHeader(value = HttpHeaders.ACCEPT, required = false) String acceptHeader
+    ) {
+        StatementExportFormat resolvedFormat = StatementExportFormat.resolve(format, acceptHeader);
+        log.info("Exporting statement for account {} in format {} (from={}, to={})", accountNumber, resolvedFormat, from, to);
+
+        StatementExportResponse statement = transactionService.exportStatement(accountNumber, from, to);
+        if (resolvedFormat == StatementExportFormat.CSV) {
+            String safeAccountNumber = accountNumber.replaceAll("[^A-Za-z0-9_-]", "_");
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(TEXT_CSV_UTF8);
+            headers.setContentDisposition(
+                ContentDisposition.attachment().filename("statement-" + safeAccountNumber + ".csv").build()
+            );
+            return ResponseEntity.ok().headers(headers).body(StatementCsvSerializer.toCsv(statement));
+        }
+
+        return ResponseEntity.ok()
+            .contentType(MediaType.APPLICATION_JSON)
+            .body(statement);
     }
 
 }
