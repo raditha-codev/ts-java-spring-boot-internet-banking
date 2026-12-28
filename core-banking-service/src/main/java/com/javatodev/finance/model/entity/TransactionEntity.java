@@ -38,7 +38,7 @@ public class TransactionEntity {
     @Column(name = "created_at")
     private LocalDateTime createdAt;
 
-    @ManyToOne
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "account_id", referencedColumnName = "id")
     private BankAccountEntity account;
 
@@ -48,5 +48,4 @@ public class TransactionEntity {
             createdAt = LocalDateTime.now(ZoneOffset.UTC);
         }
     }
-
 }

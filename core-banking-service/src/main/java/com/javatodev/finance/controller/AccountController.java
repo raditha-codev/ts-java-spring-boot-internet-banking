@@ -1,14 +1,18 @@
 package com.javatodev.finance.controller;
 
 import com.javatodev.finance.model.StatementExportFormat;
+import com.javatodev.finance.model.TransactionType;
 import com.javatodev.finance.model.dto.response.StatementExportResponse;
 import com.javatodev.finance.model.dto.response.StatementSummaryResponse;
+import com.javatodev.finance.model.dto.response.TransactionHistoryResponse;
 import com.javatodev.finance.service.AccountService;
 import com.javatodev.finance.service.StatementCsvSerializer;
 import com.javatodev.finance.service.TransactionService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -53,6 +57,24 @@ public class AccountController {
     public ResponseEntity getUtilityAccount(@PathVariable("account_name") String providerName) {
         log.info("Reading utitlity account by ID {}", providerName);
         return ResponseEntity.ok(accountService.readUtilityAccount(providerName));
+    }
+
+    @Operation(
+        summary = "Get Account Transaction History",
+        description = "Retrieve paginated transaction history for a bank account, ordered most-recent-first, with optional inclusive date-range and transaction-type filters"
+    )
+    @GetMapping("/{accountNumber}/transactions")
+    public ResponseEntity<TransactionHistoryResponse> getAccountTransactions(
+        @PathVariable("accountNumber") String accountNumber,
+        @RequestParam(value = "from", required = false)
+        @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
+        @RequestParam(value = "to", required = false)
+        @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to,
+        @RequestParam(value = "type", required = false) TransactionType type,
+        @PageableDefault(size = 20) Pageable pageable
+    ) {
+        log.info("Reading transaction history for account {}", accountNumber);
+        return ResponseEntity.ok(transactionService.getTransactionHistory(accountNumber, from, to, type, pageable));
     }
 
     @Operation(
