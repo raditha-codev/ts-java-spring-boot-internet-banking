@@ -257,5 +257,15 @@ class StatementExportIntegrationTest {
         assertThat(badFormat.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(badFormat.getBody()).isNotNull();
         assertThat(badFormat.getBody().getCode()).isEqualTo(GlobalErrorCode.INVALID_STATEMENT_REQUEST);
+
+        ResponseEntity<ErrorResponse> blankFormat = restTemplate.getForEntity(
+            "/api/v1/account/{account}/statement/export?format=",
+            ErrorResponse.class,
+            POPULATED_ACCOUNT
+        );
+
+        assertThat(blankFormat.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(blankFormat.getBody()).isNotNull();
+        assertThat(blankFormat.getBody().getCode()).isEqualTo(GlobalErrorCode.INVALID_STATEMENT_REQUEST);
     }
 }

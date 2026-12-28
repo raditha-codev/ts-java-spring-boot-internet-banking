@@ -108,8 +108,14 @@ class StatementCsvSerializerTest {
         assertEquals(StatementExportFormat.JSON, StatementExportFormat.resolve("json", null));
         assertEquals(StatementExportFormat.CSV, StatementExportFormat.resolve("CSV", "application/json"));
         assertEquals(StatementExportFormat.CSV, StatementExportFormat.resolve(null, "text/csv"));
+        assertEquals(StatementExportFormat.CSV, StatementExportFormat.resolve(null, "text/csv;q=0.9, application/json;q=0.5"));
+        assertEquals(StatementExportFormat.JSON, StatementExportFormat.resolve(null, "application/json, text/csv;q=0"));
+        assertEquals(StatementExportFormat.JSON, StatementExportFormat.resolve(null, "text/csv;q=0"));
+        assertEquals(StatementExportFormat.JSON, StatementExportFormat.resolve(null, "application/json;q=1.0, text/csv;q=0.5"));
         assertEquals(StatementExportFormat.JSON, StatementExportFormat.resolve(null, "application/json"));
         assertEquals(StatementExportFormat.JSON, StatementExportFormat.resolve(null, null));
         assertThrows(InvalidStatementRequestException.class, () -> StatementExportFormat.resolve("xml", null));
+        assertThrows(InvalidStatementRequestException.class, () -> StatementExportFormat.resolve("", null));
+        assertThrows(InvalidStatementRequestException.class, () -> StatementExportFormat.resolve("   ", null));
     }
 }
