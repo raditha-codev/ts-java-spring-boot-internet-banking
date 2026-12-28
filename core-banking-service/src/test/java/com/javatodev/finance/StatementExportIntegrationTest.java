@@ -220,6 +220,20 @@ class StatementExportIntegrationTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(response.getBody()).isNotNull();
         assertThat(response.getBody().getCode()).isEqualTo(GlobalErrorCode.ERROR_ENTITY_NOT_FOUND);
+
+        HttpHeaders acceptCsvOnly = new HttpHeaders();
+        acceptCsvOnly.set(HttpHeaders.ACCEPT, "text/csv");
+        ResponseEntity<ErrorResponse> csvAcceptError = restTemplate.exchange(
+            "/api/v1/account/999999999999/statement/export",
+            HttpMethod.GET,
+            new HttpEntity<>(acceptCsvOnly),
+            ErrorResponse.class
+        );
+
+        assertThat(csvAcceptError.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(csvAcceptError.getHeaders().getContentType().toString()).contains("application/json");
+        assertThat(csvAcceptError.getBody()).isNotNull();
+        assertThat(csvAcceptError.getBody().getCode()).isEqualTo(GlobalErrorCode.ERROR_ENTITY_NOT_FOUND);
     }
 
     @Test

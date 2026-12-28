@@ -1,5 +1,6 @@
 package com.javatodev.finance.exception;
 
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -14,6 +15,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     protected ResponseEntity handleGlobalException(SimpleBankingGlobalException simpleBankingGlobalException, Locale locale) {
         return ResponseEntity
             .badRequest()
+            .contentType(MediaType.APPLICATION_JSON)
             .body(ErrorResponse.builder()
                 .code(simpleBankingGlobalException.getCode())
                 .message(simpleBankingGlobalException.getMessage())
